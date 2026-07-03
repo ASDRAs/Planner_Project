@@ -3,7 +3,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { exportMemosToJson, importMemosFromJson, syncMemos } from '@/lib/storage';
-import { notifyDailyQuestsUpdated, syncDailyQuests } from '@/lib/dailyQuests';
 import { getLocalDateString } from '@/lib/dateUtils';
 import {
   acknowledgeActiveGmailAccount,
@@ -85,13 +84,9 @@ export default function DataSync({
     setSyncStatus('syncing');
 
     try {
-      const [memoResult, dailyQuestResult] = await Promise.all([
-        syncMemos(userId),
-        syncDailyQuests(userId),
-      ]);
-      if (memoResult.ok && dailyQuestResult.ok) {
+      const memoResult = await syncMemos(userId);
+      if (memoResult.ok) {
         setSyncStatus('ready');
-        notifyDailyQuestsUpdated();
         onSyncCompleteRef.current();
       } else {
         setSyncStatus('error');
