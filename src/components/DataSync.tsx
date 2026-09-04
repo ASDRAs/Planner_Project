@@ -8,6 +8,7 @@ import {
   acknowledgeActiveGmailAccount,
   fetchGmailStatus,
   GMAIL_STATUS_UPDATED_EVENT,
+  notifyActiveGmailNewMailInFloating,
   notifyGmailStatusUpdated,
   openGmailInboxWindow,
 } from '@/lib/gmail/client';
@@ -55,9 +56,12 @@ export default function DataSync({
     setMounted(true);
   }, []);
 
-  const refreshGmailStatus = useCallback(async () => {
+  const refreshGmailStatus = useCallback(async (): Promise<GmailStatus | null> => {
     try {
-      setGmailStatus(await fetchGmailStatus());
+      const nextStatus = await fetchGmailStatus();
+      setGmailStatus(nextStatus);
+      void notifyActiveGmailNewMailInFloating(nextStatus);
+      return nextStatus;
     } catch (error) {
       console.error('Gmail status refresh failed:', error);
       setGmailStatus((current) => {
@@ -67,6 +71,7 @@ export default function DataSync({
           error: 'Unable to refresh Gmail status.',
         };
       });
+      return null;
     }
   }, []);
 
@@ -116,10 +121,16 @@ export default function DataSync({
     }
   }, []);
 
-  const startGmailPolling = useCallback(() => {
+  const startGmailPolling = useCallback((enabled = true) => {
     stopGmailPolling();
+    if (!enabled) return;
+
     gmailPollingTimerRef.current = setInterval(() => {
-      void refreshGmailStatus();
+      void refreshGmailStatus().then((nextStatus) => {
+        if (nextStatus && (!nextStatus.configured || !nextStatus.linked)) {
+          stopGmailPolling();
+        }
+      });
     }, POLLING_INTERVAL_MS);
   }, [refreshGmailStatus, stopGmailPolling]);
 
@@ -137,20 +148,33 @@ export default function DataSync({
   useEffect(() => {
     if (!mounted) return;
 
-    void refreshGmailStatus();
-    startGmailPolling();
+    let disposed = false;
 
-    return () => stopGmailPolling();
+    const initializeGmailStatus = async () => {
+      const nextStatus = await refreshGmailStatus();
+      if (!disposed) {
+        startGmailPolling(Boolean(nextStatus?.configured && nextStatus.linked));
+      }
+    };
+
+    void initializeGmailStatus();
+
+    return () => {
+      disposed = true;
+      stopGmailPolling();
+    };
   }, [mounted, refreshGmailStatus, startGmailPolling, stopGmailPolling]);
 
   useEffect(() => {
     const handleGmailStatusUpdated = () => {
-      void refreshGmailStatus();
+      void refreshGmailStatus().then((nextStatus) => {
+        startGmailPolling(Boolean(nextStatus?.configured && nextStatus.linked));
+      });
     };
 
     window.addEventListener(GMAIL_STATUS_UPDATED_EVENT, handleGmailStatusUpdated);
     return () => window.removeEventListener(GMAIL_STATUS_UPDATED_EVENT, handleGmailStatusUpdated);
-  }, [refreshGmailStatus]);
+  }, [refreshGmailStatus, startGmailPolling]);
 
   useEffect(() => {
     const handleVisibilityChange = () => {
@@ -159,8 +183,9 @@ export default function DataSync({
           void performSync();
           startPolling();
         }
-        void refreshGmailStatus();
-        startGmailPolling();
+        void refreshGmailStatus().then((nextStatus) => {
+          startGmailPolling(Boolean(nextStatus?.configured && nextStatus.linked));
+        });
       } else {
         stopPolling();
         stopGmailPolling();
@@ -218,12 +243,14 @@ export default function DataSync({
       alert('A Gmail linking error occurred. Please try again.');
     }
 
-    void refreshGmailStatus();
+    void refreshGmailStatus().then((nextStatus) => {
+      startGmailPolling(Boolean(nextStatus?.configured && nextStatus.linked));
+    });
     params.delete('gmail');
     const nextQuery = params.toString();
     const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`;
     window.history.replaceState({}, '', nextUrl);
-  }, [mounted, refreshGmailStatus]);
+  }, [mounted, refreshGmailStatus, startGmailPolling]);
 
   const handleExport = () => {
     const json = exportMemosToJson();
@@ -406,10 +433,6 @@ export default function DataSync({
             isOpen ? 'opacity-45' : 'opacity-80'
           }`}
         />
-
-        {gmailStatus.activeHasNewMail && (
-          <span className="pointer-events-none absolute right-1.5 top-1.5 z-30 block h-3 w-3 rounded-full border-2 border-[var(--bg-main)] bg-rose-500 shadow-[0_0_12px_rgba(244,63,94,0.9)]" />
-        )}
 
         <button
           onClick={() => setIsOpen(!isOpen)}

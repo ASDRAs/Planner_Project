@@ -21,6 +21,8 @@ export default function MemoInput({ onSave, user }: MemoInputProps) {
   const [isSaving, setIsSaving] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const dateInputRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const classifyRequestIdRef = useRef(0);
+  const latestTextRef = useRef(text);
 
   const userId = user?.id;
   const isSpecialUser = user?.email === 'asdra030522@gmail.com';
@@ -45,33 +47,61 @@ export default function MemoInput({ onSave, user }: MemoInputProps) {
   }, []);
 
   const handleClassify = useCallback(async (val: string) => {
+    const requestId = classifyRequestIdRef.current + 1;
+    classifyRequestIdRef.current = requestId;
+
     if (!val.trim()) {
       setResult(null);
       setSelectedCategory(null);
+      setIsClassifying(false);
       return;
     }
+
     setIsClassifying(true);
     try {
       const folderMap = getExistingFoldersMap();
       const res = await classifyMemo(val, folderMap);
+      if (requestId !== classifyRequestIdRef.current || latestTextRef.current !== val) {
+        return;
+      }
       setResult(res);
       setSelectedCategory(res.category);
     } catch (e) {
       console.error(e);
     } finally {
-      setIsClassifying(false);
+      if (requestId === classifyRequestIdRef.current) {
+        setIsClassifying(false);
+      }
     }
   }, [getExistingFoldersMap]);
 
   useEffect(() => {
+    if (!text.trim()) {
+      classifyRequestIdRef.current += 1;
+      setResult(null);
+      setSelectedCategory(null);
+      setIsClassifying(false);
+      return;
+    }
+
     const timer = setTimeout(() => {
-      if (text) handleClassify(text);
+      handleClassify(text);
     }, 800);
     return () => clearTimeout(timer);
   }, [text, handleClassify]);
 
+  const handleTextChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const nextText = event.target.value;
+    latestTextRef.current = nextText;
+    setText(nextText);
+    setResult(null);
+    setSelectedCategory(null);
+  };
+
+  const hasClassifiedCurrentText = !!result && result.rawInput === text;
+
   const handleSave = async () => {
-    if (!text.trim() || !result || !selectedCategory || isSaving) return;
+    if (!text.trim() || !hasClassifiedCurrentText || !result || !selectedCategory || isSaving) return;
     
     setIsSaving(true);
     try {
@@ -103,7 +133,7 @@ export default function MemoInput({ onSave, user }: MemoInputProps) {
       setText('');
       setResult(null);
       setSelectedCategory(null);
-      onSave();
+      onSave?.();
     } catch (error: unknown) {
       console.error("Save failed:", error);
       if (error instanceof Error) {
@@ -137,7 +167,7 @@ export default function MemoInput({ onSave, user }: MemoInputProps) {
           className="w-full min-h-[100px] p-5 md:p-6 text-[var(--text-primary)] bg-[var(--bg-main)]/50 border-2 border-[var(--eva-purple)]/10 focus:border-[var(--eva-purple)]/50 rounded-[28px] md:rounded-[32px] focus:ring-4 focus:ring-[var(--eva-purple)]/10 outline-none transition-all resize-none overflow-y-auto placeholder:text-[var(--text-primary)]/30 font-bold text-base md:text-lg leading-relaxed shadow-inner"
           placeholder="예: 폴더명/ 생각 정리 또는 내일 할 일"
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={handleTextChange}
         />
         {isSpecialUser && !text && (
           <div className="absolute left-6 bottom-4 flex items-center gap-2 text-[9px] font-black text-[var(--eva-purple)]/40 uppercase tracking-widest animate-in fade-in duration-700">
@@ -169,7 +199,7 @@ export default function MemoInput({ onSave, user }: MemoInputProps) {
           ))}
         </div>
 
-        {result && (() => {
+        {hasClassifiedCurrentText && (() => {
           const { priority, tags, folder, targetDates } = result;
           return (
             <div className="flex flex-wrap items-center gap-3 animate-in fade-in slide-in-from-bottom-2">

@@ -15,7 +15,7 @@ struct DesktopRect {
     height: i32,
 }
 
-const REMOTE_APP_URL: &str = "https://planner-project-eight.vercel.app";
+const DEFAULT_REMOTE_APP_URL: &str = "https://planner-project-eight.vercel.app";
 const EXTERNAL_OPEN_BRIDGE_SCRIPT: &str = r#"
 (() => {
   if (window.__plannerExternalOpenPatched) {
@@ -204,8 +204,22 @@ fn reset_floating_window_position(app: tauri::AppHandle) -> Result<(), String> {
     }
 }
 
+#[tauri::command]
+fn show_desktop_notification(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
+    use tauri_plugin_notification::NotificationExt;
+
+    app.notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .show()
+        .map_err(|error| format!("failed to show notification: {error}"))
+}
+
 fn navigate_main_window_to_remote(window: &tauri::WebviewWindow) {
-    match tauri::Url::parse(REMOTE_APP_URL) {
+    let remote_app_url = option_env!("PLANNER_REMOTE_APP_URL").unwrap_or(DEFAULT_REMOTE_APP_URL);
+
+    match tauri::Url::parse(remote_app_url) {
         Ok(url) => {
             if let Err(error) = window.navigate(url) {
                 eprintln!("remote navigation failed: {error}");
@@ -518,8 +532,10 @@ pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             open_external_url,
-            reset_floating_window_position
+            reset_floating_window_position,
+            show_desktop_notification
         ])
+        .plugin(tauri_plugin_notification::init())
         .on_page_load(|window, _payload| {
             install_external_open_bridge(window);
             install_floating_reset_button(window);

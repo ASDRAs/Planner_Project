@@ -21,9 +21,21 @@ describe('parseDateExpressions', () => {
     expect(result.cleanedText).toBe('세탁기 돌리기');
   });
 
+  it('should parse attached Korean particles on relative dates', () => {
+    const result = parseDateExpressions('내일까지 보고서 제출', context);
+    expect(result.targetDates).toContain('2026-03-11');
+    expect(result.cleanedText).toBe('보고서 제출');
+  });
+
   it('should parse "다음주 수요일"', () => {
     const result = parseDateExpressions('다음주 수요일 청소하기', context);
     // 2026-03-10 is Tuesday. Next Wednesday is 2026-03-18.
+    expect(result.targetDates).toContain('2026-03-18');
+    expect(result.cleanedText).toBe('청소하기');
+  });
+
+  it('should parse attached Korean particles on weekday dates', () => {
+    const result = parseDateExpressions('다음주 수요일까지 청소하기', context);
     expect(result.targetDates).toContain('2026-03-18');
     expect(result.cleanedText).toBe('청소하기');
   });
@@ -72,5 +84,11 @@ describe('parseDateExpressions', () => {
     expect(result.targetDates).toContain('2026-03-11');
     expect(result.targetDates).toContain('2026-03-12');
     expect(result.cleanedText).toBe('그리고 운동하기');
+  });
+
+  it('should preserve line breaks while removing date expressions', () => {
+    const result = parseDateExpressions('내일 첫 번째 줄\n두 번째 줄', context);
+    expect(result.targetDates).toContain('2026-03-11');
+    expect(result.cleanedText).toBe('첫 번째 줄\n두 번째 줄');
   });
 });

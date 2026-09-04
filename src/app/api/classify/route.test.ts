@@ -6,6 +6,15 @@ import { POST } from './route';
 
 const ORIGINAL_GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 
+function restoreGeminiApiKey(): void {
+  if (typeof ORIGINAL_GEMINI_API_KEY === 'undefined') {
+    delete process.env.GEMINI_API_KEY;
+    return;
+  }
+
+  process.env.GEMINI_API_KEY = ORIGINAL_GEMINI_API_KEY;
+}
+
 function createRequest(body: unknown) {
   return new NextRequest('https://planner.test/api/classify', {
     method: 'POST',
@@ -16,7 +25,7 @@ function createRequest(body: unknown) {
 
 describe('/api/classify', () => {
   afterEach(() => {
-    process.env.GEMINI_API_KEY = ORIGINAL_GEMINI_API_KEY;
+    restoreGeminiApiKey();
     vi.unstubAllGlobals();
   });
 

@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import Dashboard from './Dashboard';
 import { getRelativeDateString } from '@/lib/dateUtils';
 import type { Memo } from '@/lib/storage';
@@ -26,6 +26,10 @@ function createMemo(id: string, content: string, dayOffset: number): Memo {
 }
 
 describe('Dashboard quest schedule window', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('shows only yesterday through D+3 by default and expands future schedules from the bottom view button', () => {
     const memos = [
       createMemo('past', '범위 이전 일정', -2),
@@ -78,6 +82,33 @@ describe('Dashboard quest schedule window', () => {
 
     expect(await screen.findByText('범위 이전 일정')).toBeInTheDocument();
   });
+
+  it('refreshes date sections after local midnight without a reload', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 2, 10, 23, 59, 50));
+
+    const memos = [
+      createMemo('tomorrow', '자정 이후 오늘 일정', 1),
+    ];
+
+    render(
+      <Dashboard
+        memos={memos}
+        onToggle={vi.fn()}
+        onDelete={vi.fn()}
+        onRefresh={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('자정 이후 오늘 일정').closest('section')).toHaveTextContent('Tomorrow');
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12_000);
+    });
+
+    expect(screen.getByText('자정 이후 오늘 일정').closest('section')).toHaveTextContent('Today');
+  });
+
 
   it('keeps row edit and delete controls visible on mobile and reveals them only from the control cluster on desktop', () => {
     render(

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { LOCAL_MEMO_STORAGE_KEY } from './constants';
+import { LOCAL_DELETED_MEMO_STORAGE_KEY, LOCAL_MEMO_STORAGE_KEY } from './constants';
 import type { Memo } from './storage';
 
 const {
@@ -252,5 +252,25 @@ describe('storage server sync calls', () => {
     expect(result.pulled).toBe(0);
     expect(upsertMock).not.toHaveBeenCalled();
     expect(getLocalMemos()).toHaveLength(0);
+  });
+
+  it('does not resurrect legacy pending deletes during sync', async () => {
+    localStorage.setItem(LOCAL_MEMO_STORAGE_KEY, JSON.stringify([
+      createMemo({
+        content: 'deleted through legacy queue',
+        updatedAt: 3000,
+        syncStatus: 'pending',
+      }),
+    ]));
+    localStorage.setItem(LOCAL_DELETED_MEMO_STORAGE_KEY, JSON.stringify(['memo-1']));
+    remoteMemos.value = [];
+
+    const result = await syncMemos('user-1');
+
+    expect(result.ok).toBe(true);
+    expect(deleteEqMock).toHaveBeenCalledTimes(1);
+    expect(upsertMock).not.toHaveBeenCalled();
+    expect(getLocalMemos()).toHaveLength(0);
+    expect(localStorage.getItem(LOCAL_DELETED_MEMO_STORAGE_KEY)).toBe('[]');
   });
 });

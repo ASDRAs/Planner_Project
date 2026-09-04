@@ -5,6 +5,15 @@ import { classifyByRules } from './classify/rules';
 import { classifyWithLLM, isLLMClassifierConfigured } from './classify/llm';
 import { getLocalDateString } from '../dateUtils';
 
+function chooseCleanContent(baseCleanContent: string, llmCleanContent?: string): string {
+  const normalizedLLMContent = llmCleanContent?.trim();
+  if (!normalizedLLMContent) return baseCleanContent;
+  if (baseCleanContent.includes('\n') && !normalizedLLMContent.includes('\n')) {
+    return baseCleanContent;
+  }
+  return normalizedLLMContent;
+}
+
 export async function processMemo(rawInput: string, existingFolders?: Record<string, Category>): Promise<ClassificationResult> {
   const normalizedInput = rawInput.toLowerCase();
   const now = new Date();
@@ -40,7 +49,7 @@ export async function processMemo(rawInput: string, existingFolders?: Record<str
   if (normalizedInput.includes('ai') || normalizedInput.includes('인공지능')) {
     tags.push('AI');
   }
-  if (normalizedInput.includes('개발') || normalizedInput.includes('구현') || normalizedInput.includes('tdd') || normalizedInput.includes('spec-first')) {
+  if (/개발\s*(방법론|프로세스|환경|전략)|구현|tdd|spec-first/.test(normalizedInput)) {
     tags.push('개발방법론');
   }
   const hasGameDesignTagSignal =
@@ -77,7 +86,7 @@ export async function processMemo(rawInput: string, existingFolders?: Record<str
         tags: Array.from(new Set([...baseResult.tags, ...llmResult.tags])),
         folder: llmResult.folder || baseResult.folder,
         subTasks: llmResult.subTasks,
-        cleanContent: llmResult.cleanContent || baseResult.cleanContent,
+        cleanContent: chooseCleanContent(baseResult.cleanContent, llmResult.cleanContent),
         confidence: 0.8, // Assumed higher confidence after LLM
         reasons: ['LLM fallback used']
       };

@@ -416,6 +416,8 @@ function buildMemoMergePlan(localMemos: Memo[], remoteMemos: Memo[], userId: str
 export async function syncMemos(userId: string, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<SyncResult> {
   try {
     const pendingDeletedIds = getDeletedIds();
+    let localMemosForMerge = getRawLocalMemos();
+
     if (pendingDeletedIds.length > 0) {
       const { error: deleteError } = await supabase
         .from('memos')
@@ -423,13 +425,16 @@ export async function syncMemos(userId: string, timeoutMs = DEFAULT_TIMEOUT_MS):
         .in('id', pendingDeletedIds)
         .eq('userId', userId);
 
-      if (!deleteError) {
-        saveDeletedIds([]);
-      }
+      if (deleteError) throw deleteError;
+
+      const pendingDeletedIdSet = new Set(pendingDeletedIds);
+      localMemosForMerge = localMemosForMerge.filter((memo) => !pendingDeletedIdSet.has(memo.id));
+      saveRawLocalMemos(localMemosForMerge);
+      saveDeletedIds([]);
     }
 
     const remoteMemos = await fetchRemoteMemos(userId, timeoutMs);
-    const plan = buildMemoMergePlan(getRawLocalMemos(), remoteMemos, userId);
+    const plan = buildMemoMergePlan(localMemosForMerge, remoteMemos, userId);
 
     if (plan.push.length > 0) {
       const { error: pushError } = await withTimeout(
@@ -457,7 +462,15 @@ export async function updateMemosOrder(orderedMemos: Memo[], userId?: string): P
     updatedAt: now,
     syncStatus: userId ? ('pending' as const) : ('synced' as const),
   }));
-  saveLocalMemos(updatedMemos);
+  const existingMemos = getRawLocalMemos();
+  const existingIds = new Set(existingMemos.map((memo) => memo.id));
+  const updatedById = new Map(updatedMemos.map((memo) => [memo.id, memo]));
+  const mergedMemos = [
+    ...existingMemos.map((memo) => updatedById.get(memo.id) ?? memo),
+    ...updatedMemos.filter((memo) => !existingIds.has(memo.id)),
+  ];
+
+  saveRawLocalMemos(mergedMemos);
 
   if (!userId) return;
 

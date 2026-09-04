@@ -5,11 +5,14 @@ import * as classifier from '@/lib/classifier';
 
 // Mock the classifier module
 vi.mock('@/lib/classifier', () => ({
-  classifyMemo: vi.fn().mockResolvedValue({
+  classifyMemo: vi.fn(async (input: string) => ({
     category: 'STUDY',
     priority: 'Medium',
-    tags: ['네트워크']
-  })
+    tags: ['네트워크'],
+    targetDates: ['2026-03-10'],
+    cleanContent: input,
+    rawInput: input,
+  }))
 }));
 
 describe('MemoInput Component', () => {
@@ -31,7 +34,10 @@ describe('MemoInput Component', () => {
     (classifier.classifyMemo as import('vitest').Mock).mockResolvedValueOnce({
       category: 'TODO',
       priority: 'High',
-      tags: []
+      tags: [],
+      targetDates: ['2026-03-11'],
+      cleanContent: '시험 공부하기',
+      rawInput: '내일 시험 공부하기',
     });
 
     render(<MemoInput />);
@@ -62,5 +68,20 @@ describe('MemoInput Component', () => {
       expect(textarea).toHaveValue('');
     });
     expect(onSave).toHaveBeenCalled();
+  });
+
+  it('입력이 바뀌면 이전 분류 결과를 저장 후보에서 제거해야 함', async () => {
+    render(<MemoInput onSave={vi.fn()} />);
+
+    const textarea = screen.getByPlaceholderText(/폴더명/i);
+    fireEvent.change(textarea, { target: { value: '첫 번째 메모' } });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Deploy/i)).toBeInTheDocument();
+    });
+
+    fireEvent.change(textarea, { target: { value: '수정된 메모' } });
+
+    expect(screen.queryByText(/Deploy/i)).not.toBeInTheDocument();
   });
 });

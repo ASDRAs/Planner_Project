@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { saveMemo, getLocalMemos, deleteMemo, toggleMemoCompletion, exportMemosToJson, importMemosFromJson, Memo } from './storage';
+import { LOCAL_MEMO_STORAGE_KEY } from './constants';
+import { saveMemo, getLocalMemos, deleteMemo, toggleMemoCompletion, exportMemosToJson, importMemosFromJson, updateMemosOrder, Memo } from './storage';
 
 describe('storage utility - LocalStorage Persistence', () => {
   beforeEach(() => {
@@ -89,5 +90,43 @@ describe('storage utility - LocalStorage Persistence', () => {
     
     expect(memos).toHaveLength(1);
     expect(memos[0].id).toBe('old-1');
+  });
+
+  it('일부 메모만 재정렬해도 나머지 로컬 메모를 삭제하지 않아야 함', async () => {
+    const baseMemo: Memo = {
+      id: 'memo-a',
+      content: 'A',
+      category: 'STUDY',
+      priority: 'Medium',
+      tags: [],
+      createdAt: 1000,
+      updatedAt: 1000,
+      targetDate: '2026-03-10',
+      completed: false,
+      order: 0,
+    };
+    const hiddenMemo: Memo = {
+      ...baseMemo,
+      id: 'memo-hidden',
+      content: 'Hidden',
+      category: 'THOUGHT',
+      order: 1,
+    };
+    const nextMemo: Memo = {
+      ...baseMemo,
+      id: 'memo-b',
+      content: 'B',
+      order: 2,
+    };
+
+    localStorage.setItem(LOCAL_MEMO_STORAGE_KEY, JSON.stringify([baseMemo, hiddenMemo, nextMemo]));
+
+    await updateMemosOrder([
+      { ...nextMemo, order: 0 },
+      { ...baseMemo, order: 2 },
+    ]);
+
+    const memos = getLocalMemos();
+    expect(memos.map((memo) => memo.id)).toEqual(['memo-b', 'memo-hidden', 'memo-a']);
   });
 });

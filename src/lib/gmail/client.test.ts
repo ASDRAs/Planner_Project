@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
-import { acknowledgeActiveGmailAccount, applyNewMailState, openGmailInboxWindow } from './client';
+import {
+  acknowledgeActiveGmailAccount,
+  applyNewMailState,
+  notifyActiveGmailNewMailInFloating,
+  openGmailInboxWindow,
+} from './client';
 import { buildGmailInboxUrl, EMPTY_GMAIL_STATUS, type GmailStatus } from './shared';
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -150,5 +155,63 @@ describe('gmail client helpers', () => {
       url: buildGmailInboxUrl('pilot@gmail.com'),
     });
     expect(openSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not request desktop notifications outside the floating shell', async () => {
+    const invokeMock = vi.mocked(invoke);
+
+    await notifyActiveGmailNewMailInFloating(
+      createStatus({
+        activeHasNewMail: true,
+        accounts: [
+          {
+            emailAddress: 'pilot@gmail.com',
+            unreadCount: 1,
+            hasUnread: true,
+            redirectUrl: buildGmailInboxUrl('pilot@gmail.com'),
+            latestUnreadMessageId: 'msg-4',
+            latestUnreadInternalDate: '4000',
+            isActive: true,
+            hasNewMail: true,
+          },
+        ],
+      })
+    );
+
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it('shows one Windows notification per new active Gmail message in the floating shell', async () => {
+    const invokeMock = vi.mocked(invoke);
+    (window as Window & Record<string, unknown>).__TAURI_INTERNALS__ = {};
+
+    const status = createStatus({
+      unreadCount: 1,
+      totalUnreadCount: 1,
+      hasUnread: true,
+      activeHasNewMail: true,
+      hasNewMail: true,
+      accounts: [
+        {
+          emailAddress: 'pilot@gmail.com',
+          unreadCount: 1,
+          hasUnread: true,
+          redirectUrl: buildGmailInboxUrl('pilot@gmail.com'),
+          latestUnreadMessageId: 'msg-5',
+          latestUnreadInternalDate: '5000',
+          isActive: true,
+          hasNewMail: true,
+        },
+      ],
+    });
+
+    await notifyActiveGmailNewMailInFloating(status);
+    await notifyActiveGmailNewMailInFloating(status);
+
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith('show_desktop_notification', {
+      title: 'Gmail 신규 메일',
+      body: 'pilot@gmail.com에 새 메일이 도착했습니다.',
+    });
   });
 });

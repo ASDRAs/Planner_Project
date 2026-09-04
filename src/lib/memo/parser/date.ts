@@ -1,5 +1,15 @@
 import { ParseContext, DateParseResult } from '../types';
 
+function normalizeInlineWhitespacePreservingLineBreaks(text: string): string {
+  return text
+    .replace(/\r\n?/g, '\n')
+    .replace(/[^\S\n]+/g, ' ')
+    .split('\n')
+    .map((line) => line.trim())
+    .join('\n')
+    .replace(/^\n+|\n+$/g, '');
+}
+
 export function parseDateExpressions(input: string, context: ParseContext): DateParseResult {
   const { today, now } = context;
   const year = now.getFullYear();
@@ -51,13 +61,19 @@ export function parseDateExpressions(input: string, context: ParseContext): Date
   };
 
   for (const [pattern, offset] of Object.entries(relativePatterns)) {
-    const regex = new RegExp(`(?<=\\s|^)${pattern}(?=\\s|$)`, 'g');
-    if (regex.test(cleanedText)) {
+    const regex = new RegExp(`(^|[\\s([{:,])(${pattern})(까지|부터|에는|에|은|는)?(?=$|[\\s)\\]}.,:!?])`, 'g');
+    let matched = false;
+    cleanedText = cleanedText.replace(regex, (_full, prefix) => {
+      matched = true;
+      return prefix;
+    });
+
+    if (matched) {
       const d = new Date(now);
       d.setDate(d.getDate() + offset);
       targetDates.push(formatDate(d));
       matchedPatterns.push(pattern);
-      cleanedText = cleanedText.replace(regex, '').trim();
+      cleanedText = cleanedText.trim();
     }
   }
 
@@ -67,10 +83,8 @@ export function parseDateExpressions(input: string, context: ParseContext): Date
     '일': 0, '월': 1, '화': 2, '수': 3, '목': 4, '금': 5, '토': 6
   };
 
-  const weekRegex = /(이번주|다음주)\s*(월요일|화요일|수요일|목요일|금요일|토요일|일요일|월|화|수|목|금|토|일)/g;
-  let match;
-  while ((match = weekRegex.exec(cleanedText)) !== null) {
-    const [full, weekPrefix, dayName] = match;
+  const weekRegex = /(이번주|다음주)\s*(월요일|화요일|수요일|목요일|금요일|토요일|일요일|월|화|수|목|금|토|일)(까지|부터|에는|에|은|는)?/g;
+  cleanedText = cleanedText.replace(weekRegex, (full, weekPrefix, dayName) => {
     const targetDay = weekdays[dayName];
     const currentDay = now.getDay();
     let offset = targetDay - currentDay;
@@ -83,8 +97,8 @@ export function parseDateExpressions(input: string, context: ParseContext): Date
     d.setDate(d.getDate() + offset);
     targetDates.push(formatDate(d));
     matchedPatterns.push(full);
-    cleanedText = cleanedText.replace(full, '').trim();
-  }
+    return '';
+  }).trim();
 
   // 3. Absolute dates (MM/DD, M월 D일, M.D.)
   // 6월 15일, 6월 15, 4/17, 10.20.
@@ -123,8 +137,8 @@ export function parseDateExpressions(input: string, context: ParseContext): Date
     targetDates.push(today);
   }
 
-  // Final cleanup of extra spaces
-  cleanedText = cleanedText.replace(/\s+/g, ' ').trim();
+  // Final cleanup of extra inline spaces without flattening user-entered line breaks.
+  cleanedText = normalizeInlineWhitespacePreservingLineBreaks(cleanedText);
 
   return {
     targetDates: Array.from(new Set(targetDates)), // deduplicate

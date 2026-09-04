@@ -3,6 +3,7 @@ import { ClassificationResult } from './types';
 import { Memo } from '../storage';
 
 export interface TrainingLogEntry {
+  id: string;
   rawInput: string;
   predictedCategory: string;
   predictedFolder?: string;
@@ -26,6 +27,7 @@ export interface TrainingLogEntry {
 export async function saveTrainingLog(predicted: ClassificationResult, finalMemo: Memo, userId?: string): Promise<void> {
   if (typeof window === 'undefined') return;
   if (!isSupabaseConfigured) return;
+  if (!userId) return;
 
   const diffFlags = {
     categoryChanged: predicted.category !== finalMemo.category,
@@ -34,6 +36,7 @@ export async function saveTrainingLog(predicted: ClassificationResult, finalMemo
   };
 
   const logEntry: TrainingLogEntry = {
+    id: crypto.randomUUID(),
     rawInput: predicted.rawInput,
     predictedCategory: predicted.category,
     predictedFolder: predicted.folder,
@@ -49,8 +52,6 @@ export async function saveTrainingLog(predicted: ClassificationResult, finalMemo
   };
 
   try {
-    // Fire and forget
-    // Assuming a 'training_logs' table exists in Supabase
     void Promise.resolve(supabase.from('training_logs').insert([logEntry]))
       .then(({ error }) => {
         if (error) {

@@ -77,11 +77,50 @@ function formatDisplayDate(dateStr: string) {
   return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}.(${days[d.getDay()]})`;
 }
 
+function getNextLocalDateRefreshDelay(now: Date = new Date()): number {
+  const nextDay = new Date(now);
+  nextDay.setHours(24, 0, 1, 0);
+  return Math.max(1000, nextDay.getTime() - now.getTime());
+}
+
+function buildDateSectionConfigs(baseDate: Date): DateSectionConfig[] {
+  return [
+    {
+      title: 'Yesterday',
+      date: getRelativeDateString(QUEST_LOG_START_OFFSET, baseDate),
+      accentColor: 'bg-rose-100 dark:bg-rose-900/30 text-rose-600',
+      isYesterday: true,
+    },
+    {
+      title: 'Today',
+      date: getLocalDateString(baseDate),
+      accentColor: 'bg-purple-600 text-white shadow-purple-500/20',
+      isToday: true,
+    },
+    {
+      title: 'Tomorrow',
+      date: getRelativeDateString(1, baseDate),
+      accentColor: 'bg-green-500 text-white shadow-green-500/20',
+    },
+    {
+      title: 'D+2',
+      date: getRelativeDateString(2, baseDate),
+      accentColor: 'bg-zinc-800 text-white',
+    },
+    {
+      title: 'D+3',
+      date: getRelativeDateString(QUEST_LOG_END_OFFSET, baseDate),
+      accentColor: 'bg-zinc-800 text-white',
+    },
+  ];
+}
+
 export default function Dashboard({ memos, onToggle, onDelete, onRefresh, userId, onAuthChange }: DashboardProps) {
   const [activeMemo, setActiveMemo] = useState<Memo | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [showFullSchedule, setShowFullSchedule] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [todayKey, setTodayKey] = useState(() => getLocalDateString());
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -101,35 +140,25 @@ export default function Dashboard({ memos, onToggle, onDelete, onRefresh, userId
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
 
-  const mainDateConfigs = useMemo<DateSectionConfig[]>(() => [
-    {
-      title: 'Yesterday',
-      date: getRelativeDateString(QUEST_LOG_START_OFFSET),
-      accentColor: 'bg-rose-100 dark:bg-rose-900/30 text-rose-600',
-      isYesterday: true,
-    },
-    {
-      title: 'Today',
-      date: getLocalDateString(),
-      accentColor: 'bg-purple-600 text-white shadow-purple-500/20',
-      isToday: true,
-    },
-    {
-      title: 'Tomorrow',
-      date: getRelativeDateString(1),
-      accentColor: 'bg-green-500 text-white shadow-green-500/20',
-    },
-    {
-      title: 'D+2',
-      date: getRelativeDateString(2),
-      accentColor: 'bg-zinc-800 text-white',
-    },
-    {
-      title: 'D+3',
-      date: getRelativeDateString(QUEST_LOG_END_OFFSET),
-      accentColor: 'bg-zinc-800 text-white',
-    },
-  ], []);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+
+    const scheduleNextRefresh = () => {
+      timer = setTimeout(() => {
+        setTodayKey(getLocalDateString());
+        scheduleNextRefresh();
+      }, getNextLocalDateRefreshDelay());
+    };
+
+    scheduleNextRefresh();
+    return () => clearTimeout(timer);
+  }, []);
+
+  const baseDate = useMemo(() => parseLocalDate(todayKey), [todayKey]);
+  const mainDateConfigs = useMemo<DateSectionConfig[]>(
+    () => buildDateSectionConfigs(baseDate),
+    [baseDate]
+  );
 
   const memosByDate = useMemo(() => groupMemosByDate(memos), [memos]);
   const mainDateSections = useMemo<DateSection[]>(
@@ -141,7 +170,7 @@ export default function Dashboard({ memos, onToggle, onDelete, onRefresh, userId
   );
   const fullScheduleSections = useMemo<DateSection[]>(() => {
     const visibleDateSet = new Set(mainDateConfigs.map((section) => section.date));
-    const windowEndDate = getRelativeDateString(QUEST_LOG_END_OFFSET);
+    const windowEndDate = getRelativeDateString(QUEST_LOG_END_OFFSET, baseDate);
     const futureScheduleSections = Array.from(memosByDate.entries())
       .filter(([date]) => date > windowEndDate && !visibleDateSet.has(date))
       .sort(([a], [b]) => a.localeCompare(b))
@@ -153,10 +182,10 @@ export default function Dashboard({ memos, onToggle, onDelete, onRefresh, userId
       }));
 
     return [...mainDateSections, ...futureScheduleSections];
-  }, [mainDateConfigs, mainDateSections, memosByDate]);
+  }, [baseDate, mainDateConfigs, mainDateSections, memosByDate]);
   const visibleDateSections = showFullSchedule ? fullScheduleSections : mainDateSections;
   const historyDateSections = useMemo<DateSection[]>(() => {
-    const windowStartDate = getRelativeDateString(QUEST_LOG_START_OFFSET);
+    const windowStartDate = getRelativeDateString(QUEST_LOG_START_OFFSET, baseDate);
 
     return Array.from(memosByDate.entries())
       .filter(([date]) => date < windowStartDate)
@@ -167,7 +196,7 @@ export default function Dashboard({ memos, onToggle, onDelete, onRefresh, userId
         memos: sectionMemos,
         accentColor: 'bg-rose-100 dark:bg-rose-900/30 text-rose-600',
       }));
-  }, [memosByDate]);
+  }, [baseDate, memosByDate]);
 
   const handleDragEnd = useCallback(async (event: DragEndEvent) => {
     const { active, over } = event;

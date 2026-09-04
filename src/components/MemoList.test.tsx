@@ -1,6 +1,6 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
-import MemoList from './MemoList';
+import MemoList, { reorderVisibleMemos } from './MemoList';
 import { Memo } from '@/lib/storage';
 
 const mockMemos: Memo[] = [
@@ -10,7 +10,10 @@ const mockMemos: Memo[] = [
     category: 'STUDY',
     priority: 'Medium',
     tags: ['네트워크'],
-    createdAt: Date.now()
+    createdAt: Date.now(),
+    targetDate: '2026-03-10',
+    completed: false,
+    order: 0,
   },
   {
     id: '2',
@@ -18,7 +21,10 @@ const mockMemos: Memo[] = [
     category: 'THOUGHT',
     priority: 'Low',
     tags: [],
-    createdAt: Date.now() - 1000
+    createdAt: Date.now() - 1000,
+    targetDate: '2026-03-10',
+    completed: false,
+    order: 1,
   }
 ];
 
@@ -85,5 +91,26 @@ describe('MemoList Component', () => {
     fireEvent.change(searchInput, { target: { value: '공부' } });
     expect(screen.getByText('공부 내용')).toBeInTheDocument();
     expect(screen.queryByText('생각 정리')).not.toBeInTheDocument();
+  });
+
+  it('필터된 화면에서 정렬해도 보이지 않는 메모를 유지해야 함', () => {
+    const allMemos: Memo[] = [
+      { ...mockMemos[0], id: 'study-a', content: '스터디 A', order: 0 },
+      { ...mockMemos[1], id: 'thought-hidden', content: '숨은 생각', order: 1 },
+      { ...mockMemos[0], id: 'study-b', content: '스터디 B', order: 2 },
+      { ...mockMemos[1], id: 'vault-hidden', content: '숨은 보관', category: 'VAULT', order: 3 },
+      { ...mockMemos[0], id: 'study-c', content: '스터디 C', order: 4 },
+    ];
+    const visibleMemos = allMemos.filter((memo) => memo.category === 'STUDY');
+
+    const reordered = reorderVisibleMemos(allMemos, visibleMemos, 'study-c', 'study-a');
+
+    expect(reordered.map((memo) => memo.id)).toEqual([
+      'study-c',
+      'thought-hidden',
+      'study-a',
+      'vault-hidden',
+      'study-b',
+    ]);
   });
 });

@@ -35,6 +35,31 @@ interface MemoListProps {
   userId?: string;
 }
 
+export function reorderVisibleMemos(
+  allMemos: Memo[],
+  visibleMemos: Memo[],
+  activeId: string,
+  overId: string
+): Memo[] {
+  const oldIndex = visibleMemos.findIndex((memo) => memo.id === activeId);
+  const newIndex = visibleMemos.findIndex((memo) => memo.id === overId);
+
+  if (oldIndex === -1 || newIndex === -1) {
+    return allMemos;
+  }
+
+  const visibleIds = new Set(visibleMemos.map((memo) => memo.id));
+  const reorderedVisibleMemos = arrayMove(visibleMemos, oldIndex, newIndex);
+  let visibleIndex = 0;
+
+  return allMemos.map((memo) => {
+    if (!visibleIds.has(memo.id)) return memo;
+    const nextMemo = reorderedVisibleMemos[visibleIndex];
+    visibleIndex += 1;
+    return nextMemo;
+  });
+}
+
 export default function MemoList({ memos, onDelete, onRefresh, userId }: MemoListProps) {
   const [filter, setFilter] = useState<Category | 'All'>('STUDY');
   const [searchQuery, setSearchQuery] = useState('');
@@ -113,22 +138,32 @@ export default function MemoList({ memos, onDelete, onRefresh, userId }: MemoLis
       const overMemo = memos.find(m => m.id === overId);
 
       if (activeMemo && overMemo) {
-        if (activeMemo.folder !== overMemo.folder) {
-          await updateMemo(activeId, { folder: overMemo.folder }, userId);
-        }
+        const memosWithUpdatedFolder = activeMemo.folder === overMemo.folder
+          ? memos
+          : memos.map((memo) =>
+              memo.id === activeId ? { ...memo, folder: overMemo.folder } : memo
+            );
+        const visibleMemosWithUpdatedFolder = activeMemo.folder === overMemo.folder
+          ? filteredMemos
+          : filteredMemos.map((memo) =>
+              memo.id === activeId ? { ...memo, folder: overMemo.folder } : memo
+            );
 
-        const oldIndex = memos.findIndex(m => m.id === activeId);
-        const newIndex = memos.findIndex(m => m.id === overId);
+        const reorderedMemos = reorderVisibleMemos(
+          memosWithUpdatedFolder,
+          visibleMemosWithUpdatedFolder,
+          activeId,
+          overId
+        );
 
-        if (oldIndex !== -1 && newIndex !== -1) {
-          const newMemos = arrayMove(memos, oldIndex, newIndex);
-          const updatedMemos = newMemos.map((m, index) => ({ ...m, order: index }));
+        if (reorderedMemos !== memos) {
+          const updatedMemos = reorderedMemos.map((m, index) => ({ ...m, order: index }));
           await updateMemosOrder(updatedMemos, userId);
           onRefresh();
         }
       }
     }
-  }, [memos, userId, onRefresh]);
+  }, [filteredMemos, memos, userId, onRefresh]);
 
   const categories: (Category | 'All')[] = CATEGORY_FILTER_VALUES;
 

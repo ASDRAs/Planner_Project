@@ -36,6 +36,7 @@ describe('Memo Pipeline Integration', () => {
     const result = await processMemo('게임개발자 공부');
     expect(result.category).toBe('STUDY');
     expect(result.tags).not.toContain('게임기획');
+    expect(result.tags).not.toContain('개발방법론');
   });
 
   it('should classify dated game developer actions as TODO', async () => {

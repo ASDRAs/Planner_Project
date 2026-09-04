@@ -57,6 +57,8 @@ Supabase can also be configured at runtime from the app UI.
 For Gmail integration, enable the Gmail API in Google Cloud and add the callback URL to your OAuth client's authorized redirect URIs.
 For memo sync conflict resolution, run `supabase/sync-schema.sql` once in the Supabase SQL editor.
 
+For the desktop floating build, `PLANNER_REMOTE_APP_URL` can be set at build time to point the installed app at a different deployed web URL.
+
 ## Scripts
 
 ```bash

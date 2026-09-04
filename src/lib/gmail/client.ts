@@ -3,6 +3,7 @@ import { EMPTY_GMAIL_STATUS, type GmailAccountStatus, type GmailStatus } from '.
 export const GMAIL_STATUS_UPDATED_EVENT = 'planner-gmail-status-updated';
 
 const GMAIL_SEEN_STATE_STORAGE_KEY = 'planner-gmail-seen-state-v1';
+const GMAIL_NOTIFIED_STATE_STORAGE_KEY = 'planner-gmail-notified-state-v1';
 const GMAIL_INBOX_POPUP_NAME = 'planner-gmail-inbox';
 const GMAIL_INBOX_POPUP_WIDTH = 1180;
 const GMAIL_INBOX_POPUP_HEIGHT = 840;
@@ -16,21 +17,32 @@ function isTauriRuntime(): boolean {
   return typeof (window as TauriWindow).__TAURI_INTERNALS__ !== 'undefined';
 }
 
-async function openExternalUrlInTauri(url: string): Promise<boolean> {
+async function invokeTauriCommand(command: string, args?: Record<string, unknown>): Promise<boolean> {
   if (!isTauriRuntime()) return false;
 
   try {
     const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('open_external_url', { url });
+    await invoke(command, args);
     return true;
   } catch (error) {
-    console.error('Tauri external open failed:', error);
+    console.error(`Tauri command failed: ${command}`, error);
     return false;
   }
 }
 
+async function openExternalUrlInTauri(url: string): Promise<boolean> {
+  return invokeTauriCommand('open_external_url', { url });
+}
+
 interface GmailSeenState {
   [emailAddress: string]: {
+    latestUnreadInternalDate?: string;
+  };
+}
+
+interface GmailNotificationState {
+  [emailAddress: string]: {
+    latestUnreadMessageId?: string;
     latestUnreadInternalDate?: string;
   };
 }
@@ -77,6 +89,36 @@ function readSeenState(): GmailSeenState {
 function writeSeenState(state: GmailSeenState): void {
   if (typeof window === 'undefined') return;
   window.localStorage.setItem(GMAIL_SEEN_STATE_STORAGE_KEY, JSON.stringify(state));
+}
+
+function readNotificationState(): GmailNotificationState {
+  if (typeof window === 'undefined') return {};
+
+  try {
+    const raw = window.localStorage.getItem(GMAIL_NOTIFIED_STATE_STORAGE_KEY);
+    if (!raw) return {};
+
+    const parsed = JSON.parse(raw) as GmailNotificationState;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeNotificationState(state: GmailNotificationState): void {
+  if (typeof window === 'undefined') return;
+  window.localStorage.setItem(GMAIL_NOTIFIED_STATE_STORAGE_KEY, JSON.stringify(state));
+}
+
+function hasNotificationStateChanged(
+  current: GmailNotificationState[string] | undefined,
+  account: GmailAccountStatus
+): boolean {
+  if (!account.latestUnreadMessageId && !account.latestUnreadInternalDate) return false;
+  return (
+    current?.latestUnreadMessageId !== account.latestUnreadMessageId ||
+    current?.latestUnreadInternalDate !== account.latestUnreadInternalDate
+  );
 }
 
 export function normalizeGmailStatus(status: Partial<GmailStatus>): GmailStatus {
@@ -230,6 +272,34 @@ export async function openGmailInboxWindow(url: string): Promise<void> {
   }
 
   popup.focus();
+}
+
+export async function notifyActiveGmailNewMailInFloating(status: GmailStatus): Promise<void> {
+  if (!isTauriRuntime() || !status.activeHasNewMail) return;
+
+  const activeAccount = status.accounts.find((account) => account.isActive);
+  if (!activeAccount || !hasNotificationStateChanged(undefined, activeAccount)) return;
+
+  const storageKey = getAccountStorageKey(activeAccount.emailAddress);
+  const notificationState = readNotificationState();
+  if (!hasNotificationStateChanged(notificationState[storageKey], activeAccount)) return;
+
+  const unreadText =
+    activeAccount.unreadCount > 1
+      ? `읽지 않은 메일 ${activeAccount.unreadCount}개`
+      : '새 메일';
+  const didNotify = await invokeTauriCommand('show_desktop_notification', {
+    title: 'Gmail 신규 메일',
+    body: `${activeAccount.emailAddress}에 ${unreadText}이 도착했습니다.`,
+  });
+
+  if (didNotify) {
+    notificationState[storageKey] = {
+      latestUnreadMessageId: activeAccount.latestUnreadMessageId,
+      latestUnreadInternalDate: activeAccount.latestUnreadInternalDate,
+    };
+    writeNotificationState(notificationState);
+  }
 }
 
 export function notifyGmailStatusUpdated(): void {
