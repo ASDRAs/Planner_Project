@@ -9,7 +9,7 @@ const mockMemos: Memo[] = [
     content: '공부 내용',
     category: 'VAULT',
     priority: 'Medium',
-    tags: ['네트워크'],
+    tags: ['네트워크', '수업'],
     createdAt: Date.now(),
     targetDate: '2026-03-10',
     completed: false,
@@ -33,7 +33,7 @@ describe('MemoList Component', () => {
   it('메모 목록을 올바르게 렌더링해야 함', () => {
     render(<MemoList memos={mockMemos} onDelete={vi.fn()} onRefresh={vi.fn()} />);
     
-    expect(screen.getByRole('combobox', { name: '폴더 필터' })).toHaveValue('');
+    expect(screen.getByRole('button', { name: '모든 노트' })).toHaveAttribute('aria-pressed', 'true');
 
     expect(screen.getByText('공부 내용')).toBeInTheDocument();
     expect(screen.getByText('생각 정리')).toBeInTheDocument();
@@ -64,13 +64,18 @@ describe('MemoList Component', () => {
     expect(controls?.className).not.toContain('group-hover');
   });
 
-  it('폴더 필터가 작동해야 함', () => {
+  it('여러 태그가 달린 노트는 각 태그에서 보이고 태그 없는 노트도 찾을 수 있다', () => {
     render(<MemoList memos={mockMemos} onDelete={vi.fn()} onRefresh={vi.fn()} />);
     
     expect(screen.getByText('공부 내용')).toBeInTheDocument();
     
-    const folderFilter = screen.getByRole('combobox', { name: '폴더 필터' });
-    fireEvent.change(folderFilter, { target: { value: '생각' } });
+    for (const tag of ['#네트워크', '#수업']) {
+      fireEvent.click(screen.getByRole('button', { name: tag }));
+      expect(screen.getByText('공부 내용')).toBeInTheDocument();
+      expect(screen.queryByText('생각 정리')).not.toBeInTheDocument();
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: '태그 없음' }));
 
     expect(screen.queryByText('공부 내용')).not.toBeInTheDocument();
     expect(screen.getByText('생각 정리')).toBeInTheDocument();
@@ -85,6 +90,13 @@ describe('MemoList Component', () => {
     fireEvent.change(searchInput, { target: { value: '#네트워크' } });
     expect(screen.getByText('공부 내용')).toBeInTheDocument();
     expect(screen.queryByText('생각 정리')).not.toBeInTheDocument();
+  });
+
+  it('태그 화면에서도 기존 폴더로 노트를 찾을 수 있다', () => {
+    render(<MemoList memos={mockMemos} onDelete={vi.fn()} onRefresh={vi.fn()} />);
+    fireEvent.change(screen.getByRole('combobox', { name: '폴더 필터' }), { target: { value: '생각' } });
+    expect(screen.getByText('생각 정리')).toBeInTheDocument();
+    expect(screen.queryByText('공부 내용')).not.toBeInTheDocument();
   });
 
   it('필터된 화면에서 정렬해도 보이지 않는 메모를 유지해야 함', () => {

@@ -26,8 +26,8 @@ function sortEntries(a: Memo, b: Memo) {
   return (a.planner?.time ?? '').localeCompare(b.planner?.time ?? '') || (a.order ?? 0) - (b.order ?? 0);
 }
 
-function Entry({ memo, actions, compact, dragHandle }: {
-  memo: Memo; actions: ScheduleActions; compact?: boolean; dragHandle?: ReactNode;
+function Entry({ memo, actions, dragHandle }: {
+  memo: Memo; actions: ScheduleActions; dragHandle?: ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(memo.content);
@@ -51,7 +51,7 @@ function Entry({ memo, actions, compact, dragHandle }: {
   };
 
   return (
-    <article className={'planner-entry ' + (appointment ? 'planner-event' : '')}>
+    <article className={'planner-entry planner-schedule-entry ' + (appointment ? 'planner-event' : '')}>
       {editing ? (
         <form className="min-w-0 flex-1 space-y-2" onSubmit={(event) => {
           event.preventDefault();
@@ -72,8 +72,8 @@ function Entry({ memo, actions, compact, dragHandle }: {
         }}>
           <input className="planner-input w-full" autoFocus aria-label="제목" required value={title} onChange={(e) => setTitle(e.target.value)} />
           <div className="flex flex-wrap gap-2">
-            <input className="planner-input min-w-0" aria-label="날짜" type="date" required={appointment} value={date} onChange={(e) => setDate(e.target.value)} />
-            {date && <input className="planner-input min-w-0" aria-label="시간" type="time" value={time} onChange={(e) => setTime(e.target.value)} />}
+            <input className="planner-input min-w-0 max-w-full" aria-label="날짜" type="date" required={appointment} value={date} onChange={(e) => setDate(e.target.value)} />
+            {date && <input className="planner-input min-w-0 max-w-full" aria-label="시간" type="time" value={time} onChange={(e) => setTime(e.target.value)} />}
           </div>
           <div className="flex flex-wrap gap-2">
             <button className="planner-button planner-primary" disabled={busy}>저장</button>
@@ -82,26 +82,30 @@ function Entry({ memo, actions, compact, dragHandle }: {
         </form>
       ) : (
         <>
-          {!appointment && <button aria-label={memo.completed ? '완료 취소' : '완료 처리'} aria-pressed={memo.completed}
-            className="planner-check" disabled={busy} onClick={() => void run(() => actions.onToggle(memo.id))}>{memo.completed ? '✓' : ''}</button>}
-          <div className="min-w-0 flex-1 space-y-1.5">
-            {(appointment || memo.planner?.time) && <p className="text-xs font-semibold tabular-nums text-[var(--accent)]">{memo.planner?.time || '종일'}</p>}
-            <p className={'break-words text-sm font-semibold ' + (memo.completed && !appointment ? 'text-[var(--text-muted)] line-through' : '')}>{memo.content}</p>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-muted)]">
-              {memoDateRole(memo) === 'deadline' && <span className="text-[var(--danger)]">마감 {dateText(memo.targetDate)}</span>}
-              {memo.folder && <span className="break-all">{memo.folder}</span>}
-              {sourceNoteId && <button className="underline hover:text-[var(--accent)]" onClick={() => actions.onOpenNote(sourceNoteId)}>원본 노트</button>}
+          <div className="flex min-w-0 items-start gap-2">
+            {!appointment && <button aria-label={memo.completed ? '완료 취소' : '완료 처리'} aria-pressed={memo.completed}
+              className="planner-check" disabled={busy} onClick={() => void run(() => actions.onToggle(memo.id))}>{memo.completed ? '✓' : ''}</button>}
+            <div className="min-w-0 flex-1 space-y-1">
+              {(appointment || memo.planner?.time) && <p className="text-xs font-semibold tabular-nums text-[var(--accent)]">{memo.planner?.time || '종일'}</p>}
+              <p className={'planner-memo-text text-sm font-semibold ' + (memo.completed && !appointment ? 'text-[var(--text-muted)] line-through' : '')}>{memo.content}</p>
+              {(memoDateRole(memo) === 'deadline' || memo.folder) && (
+                <div className="planner-memo-text flex flex-wrap gap-x-2 gap-y-1 text-xs text-[var(--text-muted)]">
+                  {memoDateRole(memo) === 'deadline' && <span className="text-[var(--danger)]">마감 {dateText(memo.targetDate)}</span>}
+                  {memo.folder && <span>{memo.folder}</span>}
+                </div>
+              )}
             </div>
-            <div className={'flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)] ' + (compact ? 'pt-0.5' : '')}>
-              <button className="hover:text-[var(--accent)]" onClick={() => {
-                setTitle(memo.content);
-                setDate(memoDateRole(memo) ? memo.targetDate : '');
-                setTime(memo.planner?.time ?? '');
-                setEditing(true);
-              }}>수정</button>
-              <button className="hover:text-[var(--danger)]" onClick={() => actions.onDelete(memo.id)}>삭제</button>
-              {dragHandle}
-            </div>
+          </div>
+          <div className="planner-entry-actions">
+            {sourceNoteId && <button className="underline hover:text-[var(--accent)]" onClick={() => actions.onOpenNote(sourceNoteId)}>원본 노트</button>}
+            <button className="hover:text-[var(--accent)]" onClick={() => {
+              setTitle(memo.content);
+              setDate(memoDateRole(memo) ? memo.targetDate : '');
+              setTime(memo.planner?.time ?? '');
+              setEditing(true);
+            }}>수정</button>
+            <button className="hover:text-[var(--danger)]" onClick={() => actions.onDelete(memo.id)}>삭제</button>
+            {dragHandle}
           </div>
         </>
       )}
@@ -114,7 +118,7 @@ function WeekEntry({ memo, actions }: { memo: Memo; actions: ScheduleActions }) 
   const { setNodeRef, isDragging, attributes, listeners, transform } = useDraggable({ id: memo.id });
   return (
     <div ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform) }} className={isDragging ? 'pointer-events-none relative z-10 opacity-70' : undefined}>
-      <Entry memo={memo} actions={actions} compact dragHandle={
+      <Entry memo={memo} actions={actions} dragHandle={
         <button className="touch-none cursor-grab hover:text-[var(--accent)]" {...attributes} {...listeners} aria-label="날짜 이동">이동</button>
       } />
     </div>
@@ -129,7 +133,7 @@ function WeekDay({ day, current, memos, actions, onAdd }: {
   return (
     <section ref={setNodeRef} className="planner-day" data-current={current || undefined} data-drop={isOver || undefined}>
       <header className="flex justify-between gap-1.5">
-        <h3 className="flex items-baseline gap-1.5 lg:flex-col lg:gap-0">
+        <h3 className="flex items-baseline gap-2">
           <span className="text-xs font-medium text-[var(--text-muted)]">{weekdayFormat.format(date)}</span>
           <span className="text-xl font-semibold tabular-nums">{date.getDate()}</span>
         </h3>
@@ -149,18 +153,58 @@ interface DashboardProps {
   reference: string;
   actions: ScheduleActions;
   onReference: (date: string) => void;
+  onOpenWeek: (date: string) => void;
   onAdd: (date: string) => void;
 }
 
-export default function Dashboard({ view, memos, today, reference, actions, onReference, onAdd }: DashboardProps) {
+function NearbyAgenda({ today, itemsOn, onOpenWeek }: {
+  today: string; itemsOn: (day: string) => Memo[]; onOpenWeek: (day: string) => void;
+}) {
+  const reference = parseLocalDate(today);
+  const days = Array.from({ length: 7 }, (_, index) => getRelativeDateString(index - 3, reference));
+
+  return (
+    <section aria-labelledby="nearby-agenda-heading" className="planner-panel planner-nearby">
+      <h3 id="nearby-agenda-heading" className="mb-2 text-base font-semibold">앞뒤 3일 일정</h3>
+      <ul className="planner-nearby-days">
+        {days.map((day) => {
+          const date = parseLocalDate(day);
+          const items = itemsOn(day);
+          return (
+            <li key={day} data-current={day === today || undefined}>
+              <button className="planner-nearby-date" aria-label={headingFormat.format(date) + ' 주간 보기'}
+                onClick={() => onOpenWeek(day)}>
+                <time dateTime={day}>{dateText(day)} {weekdayFormat.format(date)}</time>
+                {day === today && <span>오늘</span>}
+              </button>
+              {items.length > 0 ? (
+                <ul className="min-w-0 space-y-1 text-sm">
+                  {items.map((memo) => (
+                    <li key={memo.id} className="planner-nearby-item">
+                      {memo.planner?.time && <span className="text-xs tabular-nums text-[var(--text-muted)]">{memo.planner.time}</span>}
+                      <span className={'planner-memo-text min-w-0' + (memo.completed ? ' text-[var(--text-muted)] line-through' : '')}>{memo.content}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="text-sm text-[var(--text-muted)]">일정 없음</p>}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+export default function Dashboard({ view, memos, today, reference, actions, onReference, onOpenWeek, onAdd }: DashboardProps) {
   const [moveError, setMoveError] = useState(false);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor));
   const scheduled = memos.filter((memo) => !!memoDateRole(memo));
+  const itemsOn = (day: string) => scheduled.filter((memo) => memo.targetDate === day).sort(sortEntries);
   if (view === 'week') {
     const days = plannerWeek(reference);
     const first = parseLocalDate(days[0]);
     return (
-      <section aria-labelledby="schedule-heading" className="space-y-5">
+      <section aria-labelledby="schedule-heading" className="planner-schedule space-y-5">
         <div className="planner-view-heading">
           <div>
             <p className="planner-kicker">{first.getFullYear()}년</p>
@@ -180,16 +224,16 @@ export default function Dashboard({ view, memos, today, reference, actions, onRe
           setMoveError(false);
           void actions.onUpdate(memo.id, { targetDate: String(over.id) }).catch(() => setMoveError(true));
         }}>
-          <div className="grid gap-2 xl:grid-cols-7">
+          <div className="planner-week-grid">
             {days.map((day) => <WeekDay key={day} day={day} current={day === today} onAdd={onAdd} actions={actions}
-              memos={scheduled.filter((memo) => memo.targetDate === day).sort(sortEntries)} />)}
+              memos={itemsOn(day)} />)}
           </div>
         </DndContext>
       </section>
     );
   }
 
-  const todayItems = scheduled.filter((memo) => memo.targetDate === today).sort(sortEntries);
+  const todayItems = itemsOn(today);
   const tasks = memos.filter((memo) => memoKind(memo) === 'task');
   const activeToday = todayItems.filter((memo) => memoKind(memo) === 'task' && !memo.completed);
   const overdue = tasks.filter((memo) => !memo.completed && memoDateRole(memo) && memo.targetDate < today);
@@ -204,7 +248,7 @@ export default function Dashboard({ view, memos, today, reference, actions, onRe
   );
 
   return (
-    <section aria-labelledby="schedule-heading" className="space-y-5">
+    <section aria-labelledby="schedule-heading" className="planner-schedule space-y-5">
       <div className="planner-view-heading">
         <div>
           <p className="planner-kicker">오늘</p>
@@ -212,14 +256,19 @@ export default function Dashboard({ view, memos, today, reference, actions, onRe
         </div>
         <button className="planner-button" onClick={() => onAdd(today)}>오늘에 추가</button>
       </div>
-      <div className="grid items-start gap-4 md:grid-cols-2">
-        {group('오늘 일정', appointments, '오늘 등록된 일정이 없습니다.')}
-        <div className="grid gap-4">
+      <div className="planner-today-layout">
+        <div className="planner-today-summary grid gap-4">
+          {group('오늘 일정', appointments, '오늘 등록된 일정이 없습니다.')}
           {group('오늘 할 일', activeToday, '오늘 등록된 할 일이 없습니다.')}
-          {overdue.length > 0 && group('밀린 할 일', overdue)}
-          {unscheduled.length > 0 && group('날짜 없는 할 일', unscheduled)}
-          {done.length > 0 && group('오늘 완료', done)}
         </div>
+        <NearbyAgenda today={today} itemsOn={itemsOn} onOpenWeek={onOpenWeek} />
+        {(overdue.length > 0 || unscheduled.length > 0 || done.length > 0) && (
+          <div className="planner-today-more grid gap-4">
+            {overdue.length > 0 && group('밀린 할 일', overdue)}
+            {unscheduled.length > 0 && group('날짜 없는 할 일', unscheduled)}
+            {done.length > 0 && group('오늘 완료', done)}
+          </div>
+        )}
       </div>
     </section>
   );

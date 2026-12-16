@@ -28,4 +28,10 @@ describe('planner capture', () => {
     expect(task.targetDate).toBeUndefined();
     expect(task.planner?.dateRole).toBeUndefined();
   });
+
+  it('extracts explicit tags without storing them in the note title or altering C#', () => {
+    const draft = previewCapture('C# 수업 메모 #개발\n#자료', now);
+    expect(draft).toMatchObject({ kind: 'note', title: 'C# 수업 메모', tags: ['개발', '자료', '수업'] });
+    expect(captureMemos(draft)[0]).toMatchObject({ content: 'C# 수업 메모', tags: ['개발', '자료', '수업'] });
+  });
 });

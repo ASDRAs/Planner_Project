@@ -17,7 +17,6 @@ import {
   DragEndEvent,
   DragOverlay,
   defaultDropAnimationSideEffects,
-  useDroppable,
 } from '@dnd-kit/core';
 import {
   arrayMove,
@@ -64,6 +63,7 @@ export function reorderVisibleMemos(
 }
 
 export default function MemoList({ memos, onDelete, onRefresh, userId, focusedNoteId, onCloseNote, onCreateTask }: MemoListProps) {
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [folderFilter, setFolderFilter] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -89,27 +89,36 @@ export default function MemoList({ memos, onDelete, onRefresh, userId, focusedNo
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
 
-  const { filteredMemos, folders, noFolderMemos } = React.useMemo(() => {
-    const filtered = memos.filter(m => {
-      const matchesFolder = !folderFilter || m.folder === folderFilter;
-      const query = searchQuery.toLowerCase().trim();
-      if (!query) return matchesFolder;
-      
-      if (query.startsWith('#')) {
-        return matchesFolder && m.tags.some(tag => tag.toLowerCase().includes(query.slice(1)));
-      }
-      return matchesFolder && (
-        m.content.toLowerCase().includes(query) || 
-        m.tags.some(tag => tag.toLowerCase().includes(query)) ||
-        !!(m.folder && m.folder.toLowerCase().includes(query))
-      );
+  const tagLabels = new Map<string, string>();
+  for (const memo of memos) {
+    for (const label of memo.tags.map((tag) => tag.trim()).filter(Boolean)) {
+      const key = label.toLowerCase();
+      if (!tagLabels.has(key)) tagLabels.set(key, label);
+    }
+  }
+  const hasUntagged = memos.some((memo) => !memo.tags.some((tag) => tag.trim()));
+  const activeTag = tagFilter === '' ? (hasUntagged ? '' : null) : tagFilter && tagLabels.has(tagFilter) ? tagFilter : null;
+  const tags = [...tagLabels].sort(([, a], [, b]) => a.localeCompare(b, 'ko'));
+  const folders = [...new Set(memos.flatMap((memo) => memo.folder ? [memo.folder] : []))].sort((a, b) => a.localeCompare(b, 'ko'));
+  const activeFolder = folders.includes(folderFilter) ? folderFilter : '';
+  const filteredMemos = React.useMemo(() => {
+    const query = searchQuery.toLowerCase().trim();
+    return memos.filter((memo) => {
+      if (activeFolder && memo.folder !== activeFolder) return false;
+      const keys = memo.tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean);
+      if (activeTag === '' && keys.length > 0) return false;
+      if (activeTag && !keys.includes(activeTag)) return false;
+      if (query.startsWith('#')) return keys.some((tag) => tag.includes(query.slice(1)));
+      return !query || memo.content.toLowerCase().includes(query)
+        || keys.some((tag) => tag.includes(query)) || !!memo.folder?.toLowerCase().includes(query);
     });
+  }, [memos, activeFolder, activeTag, searchQuery]);
 
-    const foldersList = Array.from(new Set(filtered.filter(m => m.folder).map(m => m.folder!)));
-    const noFolder = filtered.filter(m => !m.folder);
-
-    return { filteredMemos: filtered, folders: foldersList, noFolderMemos: noFolder };
-  }, [memos, folderFilter, searchQuery]);
+  const selectTag = (tag: string | null) => {
+    setTagFilter(tag);
+    setSelectedIds([]);
+    setEditingId(null);
+  };
 
   const handleSelect = React.useCallback((id: string) => {
     setSelectedIds(prev => prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]);
@@ -126,63 +135,24 @@ export default function MemoList({ memos, onDelete, onRefresh, userId, focusedNo
     const { active, over } = event;
     setActiveMemo(null);
 
-    if (!over) return;
-
-    const activeId = active.id as string;
-    const overId = over.id as string;
-
-    if (overId.startsWith('folder:')) {
-      const targetFolder = overId === 'folder:__none__' ? undefined : overId.replace('folder:', '');
-      const memo = memos.find(m => m.id === activeId);
-      if (memo && memo.folder !== targetFolder) {
-        await updateMemo(activeId, { folder: targetFolder }, userId);
-        onRefresh();
-        return;
-      }
-    }
-
-    if (activeId !== overId) {
-      const activeMemo = memos.find(m => m.id === activeId);
-      const overMemo = memos.find(m => m.id === overId);
-
-      if (activeMemo && overMemo) {
-        const memosWithUpdatedFolder = activeMemo.folder === overMemo.folder
-          ? memos
-          : memos.map((memo) =>
-              memo.id === activeId ? { ...memo, folder: overMemo.folder } : memo
-            );
-        const visibleMemosWithUpdatedFolder = activeMemo.folder === overMemo.folder
-          ? filteredMemos
-          : filteredMemos.map((memo) =>
-              memo.id === activeId ? { ...memo, folder: overMemo.folder } : memo
-            );
-
-        const reorderedMemos = reorderVisibleMemos(
-          memosWithUpdatedFolder,
-          visibleMemosWithUpdatedFolder,
-          activeId,
-          overId
-        );
-
-        if (reorderedMemos !== memos) {
-          const updatedMemos = reorderedMemos.map((m, index) => ({ ...m, order: index }));
-          await updateMemosOrder(updatedMemos, userId);
-          onRefresh();
-        }
-      }
-    }
+    if (!over || active.id === over.id) return;
+    const reorderedMemos = reorderVisibleMemos(memos, filteredMemos, String(active.id), String(over.id));
+    if (reorderedMemos === memos) return;
+    await updateMemosOrder(reorderedMemos.map((memo, index) => ({ ...memo, order: index })), userId);
+    onRefresh();
   }, [filteredMemos, memos, userId, onRefresh]);
-
-  const allFolders = [...new Set(memos.flatMap((memo) => memo.folder ? [memo.folder] : []))].sort();
 
   return (
     <div className="w-full space-y-4">
       <div className="notes-toolbar sticky z-30 flex flex-col items-start justify-between gap-2.5 border-b border-[var(--border-subtle)] py-3 font-sans md:flex-row md:items-center">
         <div className="flex w-full min-w-0 flex-col gap-2 md:w-auto">
-          <select className="planner-input" aria-label="폴더 필터" value={folderFilter} onChange={(event) => setFolderFilter(event.target.value)}>
-            <option value="">모든 폴더</option>
-            {allFolders.map((folder) => <option key={folder} value={folder}>{folder}</option>)}
-          </select>
+          <div role="group" aria-label="노트 태그" className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto p-1">
+            <button className="planner-button" aria-pressed={activeTag === null} onClick={() => selectTag(null)}>모든 노트</button>
+            {tags.map(([key, label]) => (
+              <button className="planner-button planner-memo-text" aria-pressed={activeTag === key} onClick={() => selectTag(key)} key={key}>#{label}</button>
+            ))}
+            {hasUntagged && <button className="planner-button" aria-pressed={activeTag === ''} onClick={() => selectTag('')}>태그 없음</button>}
+          </div>
           {selectedIds.length >= 2 && (
             <button onClick={() => setShowMergeConfirm(true)} className="w-full md:w-auto px-5 py-2 rounded-full text-[9px] md:text-[10px] font-black bg-purple-600 text-white shadow-xl hover:bg-purple-700 transition-all uppercase tracking-widest italic border border-purple-400/30">
               노트 {selectedIds.length}개 합치기
@@ -193,17 +163,31 @@ export default function MemoList({ memos, onDelete, onRefresh, userId, focusedNo
           <input type="text" aria-label="노트 검색" placeholder="제목, 본문, #태그 검색" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="h-10 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] pr-3 pl-9 text-sm text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/15" />
           <svg aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-[var(--text-muted)]" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         </div>
+        {folders.length > 0 && (
+          <select className="planner-input w-full min-w-0 md:w-auto md:max-w-44" aria-label="폴더 필터" value={activeFolder}
+            onChange={(event) => {
+              setFolderFilter(event.target.value);
+              setSelectedIds([]);
+              setEditingId(null);
+            }}>
+            <option value="">모든 폴더</option>
+            {folders.map((folder) => <option key={folder} value={folder}>{folder}</option>)}
+          </select>
+        )}
       </div>
 
-      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={(e) => setActiveMemo(memos.find(m => m.id === e.active.id) || null)} onDragEnd={handleDragEnd}>
-        <div className="space-y-4">
-          <SortableContext items={filteredMemos.map(m => m.id)} strategy={rectSortingStrategy}>
-            <DroppableFolder title="폴더 없는 노트" folderName={undefined} memos={noFolderMemos} selectedIds={selectedIds} editingId={editingId} handleSelect={handleSelect} setEditingId={setEditingId} onDelete={onDelete} onRefresh={onRefresh} setExpandedMemo={setExpandedMemo} userId={userId} />
-            {folders.map(folder => (
-              <DroppableFolder key={folder} title={folder} folderName={folder} memos={filteredMemos.filter(m => m.folder === folder)} selectedIds={selectedIds} editingId={editingId} handleSelect={handleSelect} setEditingId={setEditingId} onDelete={onDelete} onRefresh={onRefresh} setExpandedMemo={setExpandedMemo} userId={userId} />
+      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={(e) => setActiveMemo(memos.find(m => m.id === e.active.id) || null)}
+        onDragCancel={() => setActiveMemo(null)} onDragEnd={handleDragEnd}>
+        <SortableContext items={filteredMemos.map((memo) => memo.id)} strategy={rectSortingStrategy}>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+            {filteredMemos.length === 0 && <p className="col-span-full p-3 text-sm text-[var(--text-muted)]">표시할 노트가 없습니다.</p>}
+            {filteredMemos.map((memo) => (
+              <SortableKnowledgeCard key={memo.id} memo={memo} isSelected={selectedIds.includes(memo.id)} isEditing={editingId === memo.id}
+                onSelect={() => handleSelect(memo.id)} onEdit={() => setEditingId(memo.id)} onCancelEdit={() => setEditingId(null)}
+                onDelete={onDelete} onRefresh={onRefresh} onExpand={() => setExpandedMemo(memo)} userId={userId} />
             ))}
-          </SortableContext>
-        </div>
+          </div>
+        </SortableContext>
       {mounted && createPortal(
         <DragOverlay dropAnimation={{ sideEffects: defaultDropAnimationSideEffects({ styles: { active: { opacity: '0.5' } } }) }}>
           {activeMemo ? (
@@ -223,7 +207,7 @@ export default function MemoList({ memos, onDelete, onRefresh, userId, focusedNo
             <div className="flex justify-between items-center mb-6 md:mb-8">
               <div className="flex items-center gap-3">
                 <span className="text-xs font-semibold text-[var(--accent)]">{memoDateRole(expandedMemo) ? expandedMemo.targetDate : "노트"}</span>
-                {expandedMemo.folder && <span className="text-[9px] md:text-[10px] font-bold text-[var(--accent)] bg-[var(--accent)]/10 px-2.5 py-1 rounded-full border border-[var(--accent)]/20 flex items-center gap-1.5 uppercase tracking-widest">📁 {expandedMemo.folder}</span>}
+                {expandedMemo.folder && <span className="text-[9px] md:text-[10px] font-bold text-[var(--accent)] bg-[var(--accent)]/10 px-2.5 py-1 rounded-full border border-[var(--accent)]/20 flex items-center gap-1.5 uppercase tracking-widest">{expandedMemo.folder}</span>}
               </div>
               <button autoFocus aria-label="노트 닫기" onClick={() => setExpandedMemo(null)} className="planner-icon-button">×</button>
             </div>
@@ -243,46 +227,6 @@ export default function MemoList({ memos, onDelete, onRefresh, userId, focusedNo
       )}
 
       <ConfirmModal isOpen={showMergeConfirm} title="노트를 합칠까요?" message={`선택한 노트 ${selectedIds.length}개를 하나로 합칩니다.`} onConfirm={confirmMerge} onCancel={() => setShowMergeConfirm(false)} confirmText="합치기" variant="warning" />
-    </div>
-  );
-}
-
-interface DroppableFolderProps {
-  title: string;
-  folderName: string | undefined;
-  memos: Memo[];
-  selectedIds: string[];
-  editingId: string | null;
-  handleSelect: (id: string) => void;
-  setEditingId: (id: string | null) => void;
-  onDelete: (id: string) => void;
-  onRefresh: () => void;
-  setExpandedMemo: (memo: Memo | null) => void;
-  userId?: string;
-}
-
-function DroppableFolder({ title, folderName, memos, selectedIds, editingId, handleSelect, setEditingId, onDelete, onRefresh, setExpandedMemo, userId }: DroppableFolderProps) {
-  const { setNodeRef, isOver } = useDroppable({ id: `folder:${folderName || '__none__'}` });
-  
-  return (
-    <div ref={setNodeRef} className={`space-y-3 rounded-xl border bg-[var(--bg-input)] p-3 transition-colors md:p-4 ${isOver ? 'border-[var(--accent)] bg-[var(--accent)]/10' : 'border-[var(--border-subtle)]'}`}>
-      <h3 className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-3 text-sm font-semibold text-[var(--text-primary)]">
-        <span className="flex min-w-0 items-center gap-2 break-all">
-          {folderName ? (
-            <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-          ) : (
-            <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-          )}
-          {title}
-        </span>
-      </h3>
-      <div className="grid min-h-9 grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
-        {!isOver && memos.length === 0 && <p className="col-span-full flex items-center text-xs text-[var(--text-muted)]">표시할 노트가 없습니다.</p>}
-        {memos.map((memo) => (
-          <SortableKnowledgeCard key={memo.id} memo={memo} isSelected={selectedIds.includes(memo.id)} isEditing={editingId === memo.id} onSelect={() => handleSelect(memo.id)} onEdit={() => setEditingId(memo.id)} onCancelEdit={() => setEditingId(null)} onDelete={onDelete} onRefresh={onRefresh} onExpand={() => setExpandedMemo(memo)} userId={userId} />
-        ))}
-        {isOver && memos.length === 0 && <div className="col-span-full h-20 border-2 border-dashed border-[var(--accent)]/30 rounded-[28px] bg-[var(--accent)]/5 animate-pulse flex items-center justify-center text-[9px] font-black text-[var(--accent)] uppercase tracking-widest">{title}로 이동</div>}
-      </div>
     </div>
   );
 }
@@ -311,7 +255,7 @@ function SortableKnowledgeCard(props: KnowledgeCardProps) {
 function MiniMarkdown({ content }: { content: string }) {
   const lines = content.split('\n');
   return (
-    <div className="space-y-1.5 md:space-y-2 text-[var(--text-primary)] text-[13px] md:text-sm leading-relaxed font-medium">
+    <div className="planner-memo-text space-y-1.5 md:space-y-2 text-[var(--text-primary)] text-[13px] md:text-sm leading-relaxed font-medium">
       {lines.map((line, i) => {
         const trimmed = line.trim();
         if (trimmed === '---') return <div key={i} className="h-[1px] w-full bg-[var(--border-subtle)] my-3 md:my-4" />;
@@ -337,6 +281,7 @@ function KnowledgeCard({ memo, isSelected, isEditing, onSelect, onEdit, onCancel
   const [editContent, setEditContent] = useState(memo.content);
   const [editFolder, setEditFolder] = useState(memo.folder ?? "");
   const [editDate, setEditDate] = useState(memoDateRole(memo) ? memo.targetDate : '');
+  const [editTags, setEditTags] = useState(memo.tags.join(', '));
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const isLong = memo.content.split('\n').length > 10;
@@ -352,6 +297,7 @@ function KnowledgeCard({ memo, isSelected, isEditing, onSelect, onEdit, onCancel
     setEditContent(memo.content);
     setEditFolder(memo.folder ?? '');
     setEditDate(memoDateRole(memo) ? memo.targetDate : '');
+    setEditTags(memo.tags.join(', '));
     onEdit();
   };
 
@@ -361,7 +307,10 @@ function KnowledgeCard({ memo, isSelected, isEditing, onSelect, onEdit, onCancel
       content: editContent.trim(), 
       folder: editFolder.trim() || undefined,
       ...(editDate ? { targetDate: editDate } : {}),
-      planner: { kind: 'note', dateRole: editDate ? 'record' : undefined }
+      ...(editTags === memo.tags.join(', ') ? {} : {
+        tags: [...new Set(editTags.split(',').map((tag) => tag.trim().replace(/^#/, '')).filter(Boolean))],
+      }),
+      planner: { ...memo.planner, kind: 'note', dateRole: editDate ? 'record' : undefined },
     }, userId);
     onCancelEdit();
     onRefresh();
@@ -401,6 +350,11 @@ function KnowledgeCard({ memo, isSelected, isEditing, onSelect, onEdit, onCancel
               <input className="planner-input min-w-0" placeholder="폴더" aria-label="폴더" value={editFolder} onChange={(event) => setEditFolder(event.target.value)} />
               <input className="planner-input min-w-0" aria-label="기록 날짜" type="date" value={editDate} onChange={(event) => setEditDate(event.target.value)} />
             </div>
+            <label className="grid gap-1.5 text-sm">
+              <span>태그</span>
+              <input className="planner-input w-full min-w-0" placeholder="예: 수업, 프로젝트" value={editTags}
+                onChange={(event) => setEditTags(event.target.value)} />
+            </label>
             <textarea ref={textareaRef} value={editContent} onChange={(e) => setEditContent(e.target.value)} className="w-full p-3 md:p-4 text-xs md:text-sm bg-[var(--bg-input)] text-[var(--text-primary)] border border-[var(--accent)]/20 rounded-xl md:rounded-2xl outline-none focus:ring-4 focus:ring-[var(--accent)]/10 resize-none font-medium flex-grow shadow-inner" autoFocus />
             <div className="flex gap-2 justify-end pb-1 md:pb-2">
               <button onClick={onCancelEdit} className="px-3 md:px-4 py-1.5 text-[9px] md:text-[10px] font-black uppercase text-zinc-500 hover:text-zinc-700">취소</button>
@@ -411,7 +365,9 @@ function KnowledgeCard({ memo, isSelected, isEditing, onSelect, onEdit, onCancel
           <>
             <div className={`relative ${isLong ? 'max-h-[200px] md:max-h-[240px] overflow-hidden' : ''}`}><MiniMarkdown content={memo.content} />{isLong && <div className="absolute bottom-0 left-0 w-full h-12 md:h-16 bg-gradient-to-t from-[var(--bg-card)] to-transparent" />}</div>
             {!isOverlay && <button onClick={onExpand} className="mt-3 self-start text-sm font-medium text-[var(--accent)] underline">노트 열기</button>}
-            <div className="flex flex-wrap gap-1.5 mt-auto pt-3 md:pt-4">{memo.tags.map((tag: string) => <span key={tag} className="text-[8px] md:text-[9px] font-black text-[var(--accent)]/60 bg-[var(--accent)]/5 px-1.5 md:px-2 py-0.5 md:py-1 rounded-md border border-[var(--accent)]/10 uppercase tracking-widest">#{tag}</span>)}</div>
+            <div className="mt-auto flex flex-wrap gap-1.5 pt-3">
+              {[...new Set(memo.tags)].map((tag) => <span key={tag} className="planner-note-tag">#{tag}</span>)}
+            </div>
           </>
         )}
       </div>

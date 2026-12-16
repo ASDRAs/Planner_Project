@@ -21,11 +21,17 @@ export interface CaptureDraft {
 
 const weekdays = '일월화수목금토';
 const action = /하기|해야|만들|보내|준비|제출|예약하|연락|확인하|보고하|결제|구매|작성하|청소|장보기/;
-const record = /회의록|수업\s*기록|강의\s*노트|메모|노트|아이디어|일지|회고|했던|했음/;
-const event = /수업|회의|미팅|면접|약속|행사|진료|공연/;
+const record = /회의록|기록|메모|노트|아이디어|일지|회고|느낀\s*점|감상|했던|했음/;
+const event = /수업|강의|회의|미팅|면접|약속|행사|진료|공연|발표/;
+const inlineTag = /(^|[^\S\n])#([\p{L}\p{N}_-]+)(?=$|[\s,.!?])/gmu;
 
 export function previewCapture(raw: string, now: Date = new Date()): CaptureDraft {
-  const { folder, content } = parseFolder(raw);
+  const { folder, content: originalContent } = parseFolder(raw);
+  const tags = new Set<string>();
+  const content = originalContent.replace(inlineTag, (_match, prefix: string, tag: string) => {
+    tags.add(tag);
+    return prefix;
+  });
   const deadline = /까지(?=$|[\s,.!?])/.test(content);
   const dateInput = content.replace(/([\d일])까지(?=$|[\s,.!?])/g, '$1');
   const parsed = parseDateExpressions(dateInput, { today: getLocalDateString(now), now });
@@ -47,7 +53,7 @@ export function previewCapture(raw: string, now: Date = new Date()): CaptureDraf
   if (!kind && (action.test(content) || (deadline && dates.length > 0))) kind = 'task';
   if (!kind && event.test(content)) kind = 'appointment';
   if (!kind && rule.category === 'TODO' && dates.length === 0 && rule.confidence >= 0.75) kind = 'task';
-  if (!kind && rule.category !== 'TODO' && rule.confidence >= 0.8) kind = 'note';
+  if (!kind && rule.category !== 'TODO' && (rule.confidence >= 0.8 || (dates.length === 0 && tags.size > 0))) kind = 'note';
 
   let time = '';
   if (kind !== 'note') {
@@ -58,6 +64,10 @@ export function previewCapture(raw: string, now: Date = new Date()): CaptureDraf
     });
   }
 
+  if (!kind && dates.length > 0 && time) kind = 'appointment';
+  if (content.includes('수업')) tags.add('수업');
+  if (rule.category === 'GAME_DESIGN') tags.add('게임기획');
+
   return {
     title: title.replace(/[^\S\n]{2,}/g, ' ').trim() || content.trim(),
     kind,
@@ -65,20 +75,22 @@ export function previewCapture(raw: string, now: Date = new Date()): CaptureDraf
     dateRole: note ? 'record' : deadline ? 'deadline' : 'scheduled',
     time,
     folder,
-    tags: content.includes('수업') ? ['수업'] : rule.category === 'GAME_DESIGN' ? ['게임기획'] : [],
+    tags: [...tags],
     category: rule.category ?? 'THOUGHT',
     priority: rule.priority,
   };
 }
 
 export async function suggestCapture(raw: string, draft: CaptureDraft, now: Date = new Date()): Promise<Partial<CaptureDraft>> {
-  if (draft.kind || !isLLMClassifierConfigured()) return {};
+  if (draft.kind || !draft.title.trim()) return {};
+  const fallbackKind = draft.dates.length === 0 && !draft.time ? 'note' : null;
+  if (!isLLMClassifierConfigured()) return { kind: fallbackKind };
   try {
     const day = new Intl.DateTimeFormat('ko-KR', { weekday: 'long' }).format(now);
     const result = await classifyWithLLM(raw, getLocalDateString(now), day, { forcedFolder: draft.folder });
-    return { kind: result.plannerKind ?? null, tags: [...new Set([...draft.tags, ...result.tags])], category: result.category };
+    return { kind: result.plannerKind ?? fallbackKind, tags: [...new Set([...draft.tags, ...result.tags])], category: result.category };
   } catch {
-    return {};
+    return { kind: fallbackKind };
   }
 }
 

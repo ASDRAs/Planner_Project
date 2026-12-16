@@ -22,7 +22,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#f5f3f0",
+  themeColor: "#201e23",
   width: "device-width",
   initialScale: 1,
 };
@@ -33,7 +33,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="ko" className="overflow-x-clip">
+    <html lang="ko" className="dark overflow-x-clip">
       <body className={`${interfaceFont.variable} antialiased font-sans min-h-screen`}>
         {children}
       </body>

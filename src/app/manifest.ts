@@ -9,8 +9,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: '할 일, 일정, 노트를 관리하는 개인 플래너',
     start_url: '/',
     display: 'standalone',
-    background_color: '#f5f3f0',
-    theme_color: '#f5f3f0',
+    background_color: '#201e23',
+    theme_color: '#201e23',
     icons: [
       {
         src: '/archive-app-icon-192.png',
