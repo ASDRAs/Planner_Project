@@ -16,6 +16,7 @@ interface MemoInputProps {
   onSave: (destination: 'today' | 'week' | 'inbox' | 'notes', date?: string) => void;
   userId?: string;
   seed?: CaptureSeed;
+  inline?: boolean;
 }
 
 const weekday = new Intl.DateTimeFormat('ko-KR', { weekday: 'short' });
@@ -32,7 +33,7 @@ function prepare(raw: string, seed?: CaptureSeed): CaptureDraft {
   return draft;
 }
 
-export default function MemoInput({ onSave, userId, seed }: MemoInputProps) {
+export default function MemoInput({ onSave, userId, seed, inline = false }: MemoInputProps) {
   const initialText = seed?.inbox?.content ?? seed?.note?.content.split('\n')[0] ?? '';
   const [raw, setRaw] = useState(initialText);
   const [draft, setDraft] = useState(() => prepare(initialText, seed));
@@ -97,6 +98,7 @@ export default function MemoInput({ onSave, userId, seed }: MemoInputProps) {
     try {
       await saveMemos(items, userId, seed?.inbox?.id);
       const destination = inbox ? 'inbox' : draft.kind === 'note' ? 'notes' : items[0].targetDate ? 'week' : 'today';
+      if (inline) changeRaw('');
       onSave(destination, items[0].targetDate);
     } catch {
       setError('저장하지 못했습니다. 입력을 유지했으니 다시 시도해 주세요.');
@@ -113,15 +115,16 @@ export default function MemoInput({ onSave, userId, seed }: MemoInputProps) {
   const itemCount = draft.kind === 'note' ? 1 : Math.max(dateCount, 1);
 
   return (
-    <div className="space-y-5">
+    <div className={inline ? 'space-y-3' : 'space-y-5'}>
       {seed?.note && <p className="text-sm text-[var(--text-muted)]">원본 노트: {seed.note.content.split('\n')[0]}</p>}
       <label className="block space-y-2 text-sm font-medium">
-        <span>한 줄 입력</span>
+        <span className={inline ? 'text-base font-semibold' : undefined}>{inline ? '한 줄로 추가' : '한 줄 입력'}</span>
         <textarea
-          autoFocus
-          rows={3}
+          autoFocus={!inline}
+          rows={inline ? 2 : 3}
           className="planner-input w-full resize-y"
-          placeholder="예: 다음주 월화수 수업"
+          placeholder={inline ? '예: 내일 오후 2시 수업' : '예: 다음주 월화수 수업'}
+          disabled={isSaving}
           value={raw}
           onChange={(event) => changeRaw(event.target.value)}
           onKeyDown={(event) => {
@@ -134,7 +137,7 @@ export default function MemoInput({ onSave, userId, seed }: MemoInputProps) {
       </label>
 
       {!!raw.trim() && (
-        <div className="space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] p-4">
+        <fieldset disabled={isSaving} className="min-w-0 space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] p-4">
           <div className="flex flex-wrap items-center gap-2" role="group" aria-label="항목 유형">
             {PLANNER_KINDS.map((kind) => (
               <button type="button" key={kind} className="planner-button" aria-pressed={draft.kind === kind} onClick={() => chooseKind(kind)}>
@@ -150,6 +153,11 @@ export default function MemoInput({ onSave, userId, seed }: MemoInputProps) {
                 <textarea className="planner-input w-full resize-y" rows={2} value={draft.title}
                   onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
               </label>
+              {draft.tags.length > 0 && (
+                <ul className="flex flex-wrap gap-2 text-xs text-[var(--text-muted)]" aria-label="저장할 태그">
+                  {draft.tags.map((tag) => <li className="planner-note-tag" key={tag}>#{tag}</li>)}
+                </ul>
+              )}
               {draft.kind === 'task' && (
                 <label className="flex items-center gap-2 text-sm">
                   <span>날짜 용도</span>
@@ -182,16 +190,16 @@ export default function MemoInput({ onSave, userId, seed }: MemoInputProps) {
               </div>
             </>
           )}
-        </div>
+        </fieldset>
       )}
 
       {error && <p role="alert" className="text-sm text-[var(--danger)]">{error}</p>}
-      <div className="flex flex-wrap justify-end gap-2">
+      {(!inline || !!raw.trim()) && <div className="flex flex-wrap justify-end gap-2">
         <button type="button" disabled={!raw.trim() || isSaving} className="planner-button" onClick={() => void save(true)}>인박스에 저장</button>
         <button type="button" disabled={!canSave || isSaving} className="planner-button planner-primary" onClick={() => void save(false)}>
           {isSaving ? '저장 중' : draft.kind ? KIND_LABELS[draft.kind] + ' ' + itemCount + '건 저장' : '저장'}
         </button>
-      </div>
+      </div>}
     </div>
   );
 }

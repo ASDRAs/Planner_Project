@@ -67,4 +67,15 @@ describe('공통 입력창', () => {
       { content: '참고 자료', folder: '수업', planner: { kind: 'task', sourceNoteId: note.id } },
     ]);
   });
+
+  it('첫 화면에서 자동 분류한 일정을 저장하면 입력을 비운다', async () => {
+    const onSave = vi.fn();
+    render(<MemoInput inline onSave={onSave} />);
+    const input = screen.getByRole('textbox', { name: '한 줄로 추가' });
+    fireEvent.change(input, { target: { value: '오늘 오전 10시 수업' } });
+    expect(screen.getByRole('button', { name: '일정', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: '일정 1건 저장' }));
+    await waitFor(() => expect(input).toHaveValue(''));
+    expect(getLocalMemos()).toMatchObject([{ content: '수업', planner: { kind: 'appointment', time: '10:00' } }]);
+  });
 });

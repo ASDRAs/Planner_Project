@@ -144,11 +144,13 @@ export default function Home() {
     setNotice('');
   };
 
-  const saved = (destination: View, date?: string) => {
+  const saved = (destination: View, date?: string, keepToday = false) => {
     setCapture(null);
-    if (date && date !== today) setReference(date);
-    navigate(destination === 'week' && date === today ? 'today' : destination);
-    setNotice('저장했습니다.');
+    if (destination === 'week' && date) setReference(date);
+    if (!keepToday) navigate(destination === 'week' && date === today ? 'today' : destination);
+    setNotice(destination === 'notes' ? '노트에 저장했습니다.'
+      : destination === 'inbox' ? '인박스에 저장했습니다.'
+      : destination === 'today' ? '할 일을 저장했습니다.' : '일정을 저장했습니다.');
     refresh();
   };
 
@@ -177,15 +179,27 @@ export default function Home() {
             <span aria-live="polite" className="text-xs text-[var(--text-muted)]">{isSyncing || isBackgroundSyncing ? '동기화 중' : notice}</span>
           </div>
           <div className="flex min-w-0 items-center gap-2">
-            <button className="planner-button planner-primary shrink-0" onClick={() => setCapture({})}>+ 새 항목</button>
+            <button className="planner-button planner-primary shrink-0" onClick={() => {
+              if (view === 'today') document.querySelector<HTMLTextAreaElement>('#today-capture textarea')?.focus();
+              else setCapture({});
+            }}>+ 새 항목</button>
             <Auth />
           </div>
         </header>
 
-        <main className="planner-content">
+        <main className="planner-content" data-view={view}>
+          {view === 'today' && (
+            <section id="today-capture" aria-label="빠른 입력" className="planner-panel planner-quick-capture">
+              <MemoInput inline userId={user?.id} onSave={(destination, date) => saved(destination, date, true)} />
+            </section>
+          )}
           {(view === 'today' || view === 'week') && (
             <Dashboard view={view} today={today} reference={reference} onReference={setReference} memos={groups.schedule}
               onAdd={(date) => setCapture({ date })}
+              onOpenWeek={(date) => {
+                setReference(date);
+                navigate('week');
+              }}
               actions={{
                 onUpdate: update,
                 onDelete: setDeleteTargetId,

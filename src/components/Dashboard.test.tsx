@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import Dashboard from './Dashboard';
 import type { Memo } from '@/lib/storage';
@@ -14,13 +14,14 @@ function props() {
     today,
     reference: today,
     onReference: vi.fn(),
+    onOpenWeek: vi.fn(),
     onAdd: vi.fn(),
     actions: { onToggle: vi.fn(async () => {}), onUpdate: vi.fn(async () => {}), onDelete: vi.fn(), onOpenNote: vi.fn() },
   };
 }
 
 describe('일정 화면', () => {
-  it('오늘 화면이 일정·할 일·밀린 할 일을 보여주고 미래 항목을 숨긴다', () => {
+  it('오늘 작업과 밀린 작업을 표시하고 미래 항목은 날짜 목록에 표시한다', () => {
     const config = props();
     render(<Dashboard {...config} view="today" memos={[
       fixture('a', '수업', today, { kind: 'appointment', dateRole: 'scheduled', time: '13:30' }),
@@ -28,10 +29,12 @@ describe('일정 화면', () => {
       fixture('c', '놓친 마감', '2026-12-14', { kind: 'task', dateRole: 'deadline' }),
       fixture('d', '미래 할 일', '2026-12-18'),
     ]} />);
-    expect(screen.getByText('13:30')).toBeInTheDocument();
-    expect(screen.getByText('오늘 할 일 예시')).toBeInTheDocument();
-    expect(screen.getByText('놓친 마감')).toBeInTheDocument();
-    expect(screen.queryByText('미래 할 일')).not.toBeInTheDocument();
+    expect(screen.getAllByText('13:30')).toHaveLength(2);
+    expect(screen.getAllByText('오늘 할 일 예시')).toHaveLength(2);
+    expect(screen.getAllByText('놓친 마감')).toHaveLength(2);
+    const agenda = within(screen.getByRole('region', { name: '앞뒤 3일 일정' }));
+    expect(agenda.getByText('미래 할 일')).toBeInTheDocument();
+    expect(screen.getAllByText('미래 할 일')).toHaveLength(1);
     fireEvent.click(screen.getAllByRole('button', { name: '완료 처리' })[0]);
     expect(config.actions.onToggle).toHaveBeenCalledWith('b');
   });
@@ -47,5 +50,24 @@ describe('일정 화면', () => {
     expect(config.onReference).toHaveBeenCalledWith('2026-12-21');
     fireEvent.click(addButtons[6]);
     expect(config.onAdd).toHaveBeenCalledWith('2026-12-20');
+  });
+
+  it('첫 화면에 연도가 바뀌어도 오늘의 앞뒤 3일을 표시하고 선택 날짜의 주간 화면을 요청한다', () => {
+    const config = props();
+    render(<Dashboard {...config} today="2027-01-01" view="today" memos={[
+      fixture('past', '이전 일정', '2026-12-29', { kind: 'appointment', dateRole: 'scheduled' }),
+      fixture('next', '다음 주 일정', '2027-01-04', { kind: 'appointment', dateRole: 'scheduled' }),
+      fixture('outside', '범위 밖 일정', '2027-01-05', { kind: 'appointment', dateRole: 'scheduled' }),
+    ]} />);
+    const agenda = within(screen.getByRole('region', { name: '앞뒤 3일 일정' }));
+    const days = agenda.getAllByRole('button', { name: /주간 보기$/ });
+    expect(days).toHaveLength(7);
+    expect(days[0]).toHaveAccessibleName(/12월 29일/);
+    expect(days[6]).toHaveAccessibleName(/1월 4일/);
+    expect(agenda.getByText('이전 일정')).toBeInTheDocument();
+    expect(agenda.getByText('다음 주 일정')).toBeInTheDocument();
+    expect(agenda.queryByText('범위 밖 일정')).not.toBeInTheDocument();
+    fireEvent.click(days[6]);
+    expect(config.onOpenWeek).toHaveBeenCalledWith('2027-01-04');
   });
 });
