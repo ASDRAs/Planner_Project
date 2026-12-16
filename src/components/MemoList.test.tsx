@@ -7,7 +7,7 @@ const mockMemos: Memo[] = [
   {
     id: '1',
     content: '공부 내용',
-    category: 'STUDY',
+    category: 'VAULT',
     priority: 'Medium',
     tags: ['네트워크'],
     createdAt: Date.now(),
@@ -21,6 +21,7 @@ const mockMemos: Memo[] = [
     category: 'THOUGHT',
     priority: 'Low',
     tags: [],
+    folder: '생각',
     createdAt: Date.now() - 1000,
     targetDate: '2026-03-10',
     completed: false,
@@ -32,15 +33,10 @@ describe('MemoList Component', () => {
   it('메모 목록을 올바르게 렌더링해야 함', () => {
     render(<MemoList memos={mockMemos} onDelete={vi.fn()} onRefresh={vi.fn()} />);
     
-    // Select 'All' filter to see both STUDY and THOUGHT memos
-    const allFilter = screen.getByRole('button', { name: /All/i });
-    fireEvent.click(allFilter);
+    expect(screen.getByRole('combobox', { name: '폴더 필터' })).toHaveValue('');
 
     expect(screen.getByText('공부 내용')).toBeInTheDocument();
     expect(screen.getByText('생각 정리')).toBeInTheDocument();
-    // 카테고리 텍스트는 버튼과 배지 두 군데 이상 존재할 수 있음
-    expect(screen.getAllByText('STUDY').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('THOUGHT').length).toBeGreaterThan(0);
   });
 
   it('삭제 버튼을 누르면 onDelete 콜백이 호출되어야 함', () => {
@@ -56,8 +52,8 @@ describe('MemoList Component', () => {
   it('모바일에서 편집 및 삭제 버튼을 기본 노출하고 데스크톱에서는 버튼 영역 hover에만 반응해야 함', () => {
     render(<MemoList memos={mockMemos} onDelete={vi.fn()} onRefresh={vi.fn()} />);
 
-    const editButton = screen.getByRole('button', { name: 'Edit' });
-    const deleteButton = screen.getByRole('button', { name: 'Delete' });
+    const [editButton] = screen.getAllByRole('button', { name: 'Edit' });
+    const [deleteButton] = screen.getAllByRole('button', { name: 'Delete' });
     const controls = editButton.parentElement;
 
     expect(deleteButton.parentElement).toBe(controls);
@@ -68,15 +64,13 @@ describe('MemoList Component', () => {
     expect(controls?.className).not.toContain('group-hover');
   });
 
-  it('카테고리 필터가 작동해야 함', () => {
+  it('폴더 필터가 작동해야 함', () => {
     render(<MemoList memos={mockMemos} onDelete={vi.fn()} onRefresh={vi.fn()} />);
     
-    // 기본적으로 'STUDY'가 선택되어 있음 (MemoList.tsx 초기값)
     expect(screen.getByText('공부 내용')).toBeInTheDocument();
     
-    // 'THOUGHT' 필터 클릭
-    const thoughtFilter = screen.getByRole('button', { name: /THOUGHT/i });
-    fireEvent.click(thoughtFilter);
+    const folderFilter = screen.getByRole('combobox', { name: '폴더 필터' });
+    fireEvent.change(folderFilter, { target: { value: '생각' } });
 
     expect(screen.queryByText('공부 내용')).not.toBeInTheDocument();
     expect(screen.getByText('생각 정리')).toBeInTheDocument();
@@ -85,10 +79,10 @@ describe('MemoList Component', () => {
   it('검색어로 메모를 필터링할 수 있어야 함', () => {
     render(<MemoList memos={mockMemos} onDelete={vi.fn()} onRefresh={vi.fn()} />);
     
-    const searchInput = screen.getByPlaceholderText(/Filter Archive/i);
+    const searchInput = screen.getByRole('textbox', { name: '노트 검색' });
     
     // 내용 검색
-    fireEvent.change(searchInput, { target: { value: '공부' } });
+    fireEvent.change(searchInput, { target: { value: '#네트워크' } });
     expect(screen.getByText('공부 내용')).toBeInTheDocument();
     expect(screen.queryByText('생각 정리')).not.toBeInTheDocument();
   });
@@ -98,10 +92,10 @@ describe('MemoList Component', () => {
       { ...mockMemos[0], id: 'study-a', content: '스터디 A', order: 0 },
       { ...mockMemos[1], id: 'thought-hidden', content: '숨은 생각', order: 1 },
       { ...mockMemos[0], id: 'study-b', content: '스터디 B', order: 2 },
-      { ...mockMemos[1], id: 'vault-hidden', content: '숨은 보관', category: 'VAULT', order: 3 },
+      { ...mockMemos[1], id: 'game-hidden', content: '숨은 게임 메모', category: 'GAME_DESIGN', order: 3 },
       { ...mockMemos[0], id: 'study-c', content: '스터디 C', order: 4 },
     ];
-    const visibleMemos = allMemos.filter((memo) => memo.category === 'STUDY');
+    const visibleMemos = allMemos.filter((memo) => memo.category === 'VAULT');
 
     const reordered = reorderVisibleMemos(allMemos, visibleMemos, 'study-c', 'study-a');
 
@@ -109,7 +103,7 @@ describe('MemoList Component', () => {
       'study-c',
       'thought-hidden',
       'study-a',
-      'vault-hidden',
+      'game-hidden',
       'study-b',
     ]);
   });

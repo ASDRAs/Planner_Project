@@ -17,7 +17,7 @@ function chooseCleanContent(baseCleanContent: string, llmCleanContent?: string):
 export async function processMemo(rawInput: string, existingFolders?: Record<string, Category>): Promise<ClassificationResult> {
   const normalizedInput = rawInput.toLowerCase();
   const now = new Date();
-  const today = getLocalDateString();
+  const today = getLocalDateString(now);
   const dayOfWeek = new Intl.DateTimeFormat('ko-KR', { weekday: 'long' }).format(now);
   const context: ParseContext = { today, now, existingFolders };
 

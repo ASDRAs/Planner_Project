@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { classifyMemo } from './classifier';
+import { getLocalDateString } from './dateUtils';
 
 describe('classifyMemo - Real World Data Patterns', () => {
-  it('네트워크 기술 노트를 STUDY 카테고리로 분류해야 함', async () => {
+  it('네트워크 기술 노트를 VAULT 카테고리로 분류해야 함', async () => {
     const input = "STP : 2중 차폐처리를 통해 외부 간섭을 줄임";
     const result = await classifyMemo(input);
-    expect(result.category).toBe('STUDY');
+    expect(result.category).toBe('VAULT');
     expect(result.tags).toContain('네트워크');
   });
 
@@ -15,10 +16,10 @@ describe('classifyMemo - Real World Data Patterns', () => {
     expect(result.category).toBe('GAME_DESIGN');
   });
 
-  it('강연 및 특강 준비를 STUDY 카테고리로 분류해야 함', async () => {
+  it('강연 및 특강 준비를 VAULT 카테고리로 분류해야 함', async () => {
     const input = "아마존 특강: 임팩트 중심(숫자로 표현)의 이력서 작성법";
     const result = await classifyMemo(input);
-    expect(result.category).toBe('STUDY');
+    expect(result.category).toBe('VAULT');
   });
 
   it('중요 정보 기록을 VAULT 카테고리로 분류해야 함', async () => {
@@ -52,7 +53,7 @@ describe('classifyMemo - Real World Data Patterns', () => {
     const now = new Date();
     const tomorrow = new Date(now);
     tomorrow.setDate(now.getDate() + 1);
-    const expectedDate = tomorrow.toISOString().split('T')[0];
+    const expectedDate = getLocalDateString(tomorrow);
 
     const input = "내일 과제하기";
     const result = await classifyMemo(input);

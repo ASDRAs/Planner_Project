@@ -15,9 +15,9 @@ describe('Memo Pipeline Integration', () => {
     expect(result.targetDates).toContainEqual(expect.stringContaining('-06-15'));
   });
 
-  it('should classify "알고리즘 / 연습문제" as STUDY', async () => {
+  it('should classify "알고리즘 / 연습문제" as VAULT', async () => {
     const result = await processMemo('알고리즘 / 연습문제');
-    expect(result.category).toBe('STUDY');
+    expect(result.category).toBe('VAULT');
     expect(result.folder).toBe('알고리즘');
   });
 
@@ -34,7 +34,7 @@ describe('Memo Pipeline Integration', () => {
 
   it('should not force broad "게임개발자" wording into GAME_DESIGN', async () => {
     const result = await processMemo('게임개발자 공부');
-    expect(result.category).toBe('STUDY');
+    expect(result.category).toBe('VAULT');
     expect(result.tags).not.toContain('게임기획');
     expect(result.tags).not.toContain('개발방법론');
   });

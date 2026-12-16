@@ -1,4 +1,4 @@
-# NEON GENESIS ARCHIVE
+# 플래너
 
 Web planner for managing daily memos, tasks, and archive notes with an LLM-assisted classification flow.
 
@@ -7,7 +7,9 @@ Web planner for managing daily memos, tasks, and archive notes with an LLM-assis
 ## Core Features
 
 - Capture memos in natural language and process them into planner-friendly items.
-- Classify input into TODO vs Archive with an LLM-based pipeline.
+- Browse Today, a Monday-first week, Inbox, and Notes.
+- Preview tasks, appointments, and notes before saving. Date parsing runs locally, and Gemini only suggests a type when the local rules leave it unclear.
+- Save one appointment per selected date and create tasks linked to their source notes.
 - Manage memo ordering and grouping with drag-and-drop interactions.
 - Store data locally for fast, offline-first usage.
 - Sync planner data to Supabase when authenticated.
@@ -19,6 +21,7 @@ Web planner for managing daily memos, tasks, and archive notes with an LLM-assis
 - Domain logic: memo classification and parsing flow in `src/lib/memo`.
 - Storage layer: local persistence plus server sync helpers in `src/lib/storage.ts`.
 - Auth and backend connectivity: Supabase client and auth session handling in `src/lib/supabase.ts`.
+- Planner metadata extends existing memo rows without a database migration. The sync adapter encodes it in a versioned entry in the existing `tags` column and decodes it before display.
 - Testing: Vitest + Testing Library for behavior and sync-path validation.
 
 ## Tech Stack

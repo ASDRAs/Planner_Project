@@ -1,20 +1,15 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Noto_Sans_KR } from "next/font/google";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
+const interfaceFont = Noto_Sans_KR({
+  variable: "--font-planner-interface",
+  preload: false,
 });
 
 export const metadata: Metadata = {
-  title: "NEON GENESIS ARCHIVE",
-  description: "Advanced MAGI Protocol - Neural Interface Planner",
+  title: "플래너",
+  description: "할 일, 일정, 노트를 한곳에서 관리하는 개인 플래너",
   icons: {
     icon: [
       { url: "/archive-app-icon-192.png", type: "image/png", sizes: "192x192" },
@@ -27,11 +22,9 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#050505",
+  themeColor: "#f5f3f0",
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
 };
 
 export default function RootLayout({
@@ -40,25 +33,9 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark overflow-x-hidden" data-theme="dark" style={{ scrollbarGutter: 'stable' }}>
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased bg-[var(--bg-main)] text-[var(--text-primary)] min-h-screen overflow-x-hidden flex flex-col`}
-      >
-        {/* Issue B: Side Edges Fixed Positioning */}
-        <div className="fixed inset-y-0 left-0 w-8 z-50 pointer-events-none hidden 2xl:flex flex-col items-center justify-between py-10 opacity-30">
-           <div className="w-[1px] h-full bg-gradient-to-b from-transparent via-[var(--eva-green)] to-transparent" />
-        </div>
-        <div className="fixed inset-y-0 right-0 w-8 z-50 pointer-events-none hidden 2xl:flex flex-col items-center justify-between py-10 opacity-30">
-           <div className="w-[1px] h-full bg-gradient-to-b from-transparent via-[var(--eva-green)] to-transparent" />
-        </div>
-
-        {/* Background Animation & Scanlines */}
-        <div className="eva-bg-animation fixed inset-0 z-[-1]" />
-        <div className="eva-scanline fixed inset-0 z-[1000]" />
-        
-        <main className="flex-1 flex flex-col relative z-10 force-layer">
-          {children}
-        </main>
+    <html lang="ko" className="overflow-x-clip">
+      <body className={`${interfaceFont.variable} antialiased font-sans min-h-screen`}>
+        {children}
       </body>
     </html>
   );

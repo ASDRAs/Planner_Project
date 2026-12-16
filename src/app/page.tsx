@@ -1,229 +1,245 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import MemoInput from "@/components/MemoInput";
-import Dashboard from "@/components/Dashboard";
-import MemoList from "@/components/MemoList";
-import DataSync from "@/components/DataSync";
-import Auth from "@/components/Auth";
-import ConfirmModal from "@/components/ConfirmModal";
-import { fetchMemos, deleteMemo, updateMemo, Memo } from '@/lib/storage';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from '@supabase/supabase-js';
+import MemoInput, { type CaptureSeed } from '@/components/MemoInput';
+import Dashboard from '@/components/Dashboard';
+import MemoList from '@/components/MemoList';
+import DataSync from '@/components/DataSync';
+import Auth from '@/components/Auth';
+import ConfirmModal from '@/components/ConfirmModal';
+import { getLocalDateString } from '@/lib/dateUtils';
+import { memoKind } from '@/lib/memo/planner';
+import { fetchMemos, getLocalMemos, deleteMemo, updateMemo, type Memo } from '@/lib/storage';
 import { supabase } from '@/lib/supabase';
-import { User } from '@supabase/supabase-js';
+
+const views = [
+  ['today', '오늘', 'M8 2v4m8-4v4M3 10h18M5 4h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm4 12 2 2 4-4'],
+  ['week', '주간', 'M8 2v4m8-4v4M3 10h18m-12 0v11m6-11v11M5 4h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z'],
+  ['inbox', '인박스', 'M4 4h16l2 10v5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-5L4 4Zm-2 10h6l2 3h4l2-3h6'],
+  ['notes', '노트', 'M6 3h9l4 4v14H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm8 0v5h5M8 12h7m-7 4h7'],
+] as const;
+type View = (typeof views)[number][0];
+
+function CaptureDialog({ seed, userId, onClose, onSave }: {
+  seed: CaptureSeed;
+  userId?: string;
+  onClose: () => void;
+  onSave: (view: View, date?: string) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+
+  return (
+    <dialog ref={dialog} className="planner-dialog" aria-labelledby="capture-title" onClose={onClose}>
+      <div className="flex items-center justify-between gap-3 pb-5">
+        <h2 id="capture-title" className="text-xl font-bold">{seed.inbox ? '인박스 정리' : seed.note ? '노트에서 할 일 만들기' : '새 항목'}</h2>
+        <button type="button" className="planner-icon-button" aria-label="입력 닫기" onClick={() => dialog.current?.close()}>×</button>
+      </div>
+      <MemoInput seed={seed} userId={userId} onSave={onSave} />
+    </dialog>
+  );
+}
 
 export default function Home() {
+  const [view, setView] = useState<View>('today');
+  const [today, setToday] = useState(getLocalDateString);
+  const [reference, setReference] = useState(getLocalDateString);
   const [user, setUser] = useState<User | null>(null);
   const [memos, setMemos] = useState<Memo[]>([]);
   const [isSyncing, setIsSyncing] = useState(false);
   const [isBackgroundSyncing, setIsBackgroundSyncing] = useState(false);
-  const [showSyncing, setShowSyncing] = useState(false);
-  const [isAuthReady, setIsAuthReady] = useState(false);
-  const [isSyncEnabled, setIsSyncEnabled] = useState(false);
-  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
-  
-  // Use a ref to track the last sync start time
-  const syncStartTimeRef = useRef<number>(0);
+  const [capture, setCapture] = useState<CaptureSeed | null>(null);
+  const [focusedNoteId, setFocusedNoteId] = useState<string>();
+  const [deleteTargetId, setDeleteTargetId] = useState<string>();
+  const [notice, setNotice] = useState('');
+  const refreshId = useRef(0);
+  const invalidateRefresh = useCallback(() => { ++refreshId.current; }, []);
 
-  const isAnySyncing = isSyncing || isBackgroundSyncing || showSyncing;
-
-  const loadData = useCallback(async (userId?: string) => {
+  const load = useCallback(async (userId?: string) => {
+    const current = ++refreshId.current;
+    setMemos(getLocalMemos());
+    if (!userId) {
+      setIsSyncing(false);
+      return;
+    }
     setIsSyncing(true);
-    setShowSyncing(true);
-    syncStartTimeRef.current = Date.now();
-
     try {
       const data = await fetchMemos(userId);
-      setMemos(data);
-    } catch (e: unknown) {
-      if (e instanceof Error) {
-        console.error("[Data] Fetch failed:", e.message);
-      }
+      if (current === refreshId.current) setMemos(data);
     } finally {
-      setIsSyncing(false);
-      // Ensure the indicator stays visible for at least 2 seconds for animation
-      const elapsed = Date.now() - syncStartTimeRef.current;
-      const remaining = Math.max(0, 2000 - elapsed);
-      
-      setTimeout(() => {
-        setShowSyncing(false);
-      }, remaining);
+      if (current === refreshId.current) setIsSyncing(false);
     }
   }, []);
 
-  // Listen for auth changes from Supabase (standard behavior)
   useEffect(() => {
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      const currentUser = session?.user ?? null;
-      setUser(currentUser);
-      setIsAuthReady(true);
-      if (event === 'SIGNED_OUT') {
-        setIsSyncEnabled(false);
-        loadData();
-      }
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ?? null);
     });
     return () => subscription.unsubscribe();
-  }, [loadData]);
+  }, []);
 
-  // Keep keyboard input alive in desktop-layer mode by refocusing the Tauri window on click.
   useEffect(() => {
+    const refresh = () => {
+      setToday(getLocalDateString());
+      void load(user?.id);
+    };
+    const timer = window.setTimeout(refresh, 0);
+    const updateDay = window.setInterval(() => setToday(getLocalDateString()), 30_000);
+    return () => {
+      invalidateRefresh();
+      window.clearTimeout(timer);
+      window.clearInterval(updateDay);
+    };
+  }, [invalidateRefresh, load, user?.id]);
+
+  useEffect(() => {
+    if (!('__TAURI_INTERNALS__' in window)) return;
+    let focus: (() => Promise<void>) | undefined;
     let disposed = false;
-    let focusWindow: (() => Promise<void>) | null = null;
-
-    const loadFocusApi = async () => {
-      try {
-        const { getCurrentWindow } = await import('@tauri-apps/api/window');
-        focusWindow = () => getCurrentWindow().setFocus();
-      } catch {
-        focusWindow = null;
-      }
-    };
-
-    void loadFocusApi();
-
-    const onPointerDown = () => {
-      if (disposed) return;
-      if (focusWindow) {
-        void focusWindow();
-        return;
-      }
-      void loadFocusApi();
-    };
-
-    window.addEventListener('pointerdown', onPointerDown, true);
+    void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => {
+      if (!disposed) focus = () => getCurrentWindow().setFocus();
+    }).catch(() => {});
+    const handlePointer = () => { if (focus) void focus().catch(() => {}); };
+    window.addEventListener('pointerdown', handlePointer, true);
     return () => {
       disposed = true;
-      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('pointerdown', handlePointer, true);
     };
   }, []);
 
-  const handleAuthChange = useCallback((isValid: boolean, userId: string | null) => {
-    setIsSyncEnabled(isValid);
-    if (isValid && userId) {
-      loadData(userId);
+  const refresh = useCallback(() => { setMemos(getLocalMemos()); }, []);
+  const update = useCallback(async (id: string, changes: Partial<Memo>) => {
+    await updateMemo(id, changes, user?.id);
+    refresh();
+  }, [refresh, user?.id]);
+
+  const groups = useMemo(() => {
+    const schedule: Memo[] = [];
+    const inbox: Memo[] = [];
+    const notes: Memo[] = [];
+    for (const memo of memos) {
+      const kind = memoKind(memo);
+      if (kind === 'inbox') inbox.push(memo);
+      else if (kind === 'note') notes.push(memo);
+      else schedule.push(memo);
     }
-  }, [loadData]);
+    return { schedule, inbox, notes };
+  }, [memos]);
 
-  const handleSyncComplete = useCallback(() => {
-    loadData(user?.id);
-  }, [loadData, user?.id]);
+  const openNote = (id: string) => {
+    if (!groups.notes.some((memo) => memo.id === id)) {
+      setNotice('원본 노트를 찾을 수 없습니다.');
+      return;
+    }
+    setFocusedNoteId(id);
+    setView('notes');
+  };
 
-  const handleDelete = useCallback(async (id: string) => {
-    await deleteMemo(id, user?.id);
-    await loadData(user?.id);
-  }, [user?.id, loadData]);
+  const navigate = (nextView: View) => {
+    setView(nextView);
+    setFocusedNoteId(undefined);
+    setNotice('');
+  };
 
-  const handleToggle = useCallback(async (id: string) => {
-    const memo = memos.find(m => m.id === id);
-    if (!memo) return;
-    await updateMemo(id, { completed: !memo.completed }, user?.id);
-    await loadData(user?.id);
-  }, [memos, user?.id, loadData]);
-
-  const todoMemos = useMemo(() => memos.filter(m => m.category === 'TODO'), [memos]);
-  const archiveMemos = useMemo(() => memos.filter(m => m.category !== 'TODO'), [memos]);
-
-  if (!isAuthReady) {
-    return (
-      <div className="flex flex-1 items-center justify-center">
-        <div className="flex flex-col items-center gap-6">
-          <div className="w-12 h-12 border-4 border-[var(--eva-purple)] border-t-[var(--eva-green)] rounded-full animate-spin shadow-[0_0_15px_var(--eva-purple)]" />
-          <p className="text-[10px] font-black text-[var(--eva-purple)] uppercase tracking-[0.5em] animate-pulse italic">Neural Link established...</p>
-        </div>
-      </div>
-    );
-  }
+  const saved = (destination: View, date?: string) => {
+    setCapture(null);
+    if (date && date !== today) setReference(date);
+    navigate(destination === 'week' && date === today ? 'today' : destination);
+    setNotice('저장했습니다.');
+    refresh();
+  };
 
   return (
-    <div className="flex flex-col items-center w-full">
-      {/* Navigation: Responsive height and padding */}
-      <nav className="w-full border-b border-[var(--border-subtle)] py-[clamp(1rem,3vh,1.5rem)] px-[clamp(1rem,5vw,6rem)] flex items-center justify-between sticky top-0 bg-[var(--bg-main)]/80 backdrop-blur-2xl z-40 force-layer">
-        <div className="flex items-center gap-4 md:gap-8">
-          <div className="flex flex-col items-start leading-none group cursor-default">
-            <span className="eva-title-main text-[clamp(6px,0.6vw,9px)] text-[var(--eva-purple)] opacity-60 tracking-[0.5em] mb-0.5 italic">
-              NEON GENESIS
-            </span>
-            <div className="flex items-end gap-1.5 md:gap-2">
-              <h1 className="eva-title-hero text-[clamp(1.5rem,3vw,2.5rem)] text-[var(--text-primary)] tracking-tighter leading-none drop-shadow-[0_0_15px_rgba(167,139,250,0.2)]">
-                ARCHIVE
-              </h1>
-              <span className="bg-[var(--eva-green)] text-black text-[clamp(6px,0.5vw,8px)] font-black px-1.5 py-0.5 rounded-sm italic mb-0.5 shadow-md shadow-[var(--eva-green)]/20">
-                EVA-01
-              </span>
-            </div>
-          </div>
-            <div 
-              className={`flex items-center gap-2 px-3 py-1 bg-[var(--eva-purple)]/10 rounded-full border border-[var(--eva-purple)]/20 transition-all duration-1000 ease-in-out ${
-                isAnySyncing ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1 pointer-events-none'
-              }`}
-            >
-              <div className="w-1.5 h-1.5 bg-[var(--eva-green)] rounded-full shadow-[0_0_8px_var(--eva-green)] animate-pulse" />
-              <span className="text-[8px] font-black text-[var(--eva-purple)] uppercase tracking-[0.3em]">Syncing</span>
-            </div>
+    <div className="planner-shell">
+      <aside className="planner-sidebar">
+        <div className="planner-brand">
+          <span className="planner-mark" aria-hidden="true"><i /><i /><i /></span>
+          <h1>플래너</h1>
         </div>
-        <div className="flex items-center gap-3 scale-[clamp(0.8,1vw,1)]">
-          <Auth />
-        </div>
-      </nav>
+        <nav className="planner-nav" aria-label="플래너 화면">
+          {views.map(([key, label, path]) => (
+            <button key={key} aria-current={view === key ? 'page' : undefined} onClick={() => navigate(key)}>
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={path} /></svg>
+              <span>{label}</span>
+              {key === 'inbox' && groups.inbox.length > 0 && <span className="planner-count">{groups.inbox.length}</span>}
+            </button>
+          ))}
+        </nav>
+      </aside>
 
-      {/* Main Content: Adaptive max-width and internal padding */}
-      <main className="w-full max-w-[min(1600px,95vw)] flex flex-col gap-[clamp(2rem,5vh,4rem)] p-[clamp(1rem,4vw,4rem)] animate-in fade-in duration-1000 relative z-10">
-        <section className="eva-glass p-[clamp(1.5rem,5vw,4rem)] rounded-[clamp(2rem,5vw,4rem)] shadow-2xl border-2">
-          <div className="max-w-[1000px] mx-auto">
-            <MemoInput onSave={() => loadData(user?.id)} user={user} />
+      <div className="planner-workspace">
+        <header className="planner-topbar">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="hidden text-sm font-medium text-[var(--text-muted)] sm:inline">{views.find(([key]) => key === view)?.[1]}</span>
+            <span aria-live="polite" className="text-xs text-[var(--text-muted)]">{isSyncing || isBackgroundSyncing ? '동기화 중' : notice}</span>
           </div>
-        </section>
+          <div className="flex min-w-0 items-center gap-2">
+            <button className="planner-button planner-primary shrink-0" onClick={() => setCapture({})}>+ 새 항목</button>
+            <Auth />
+          </div>
+        </header>
 
-        <section className="bg-[var(--eva-purple)]/[0.02] dark:bg-[var(--eva-purple)]/[0.06] p-[clamp(1.5rem,5vw,4rem)] rounded-[clamp(2rem,5vw,3.5rem)] border border-[var(--border-subtle)] shadow-sm transition-all group relative overflow-hidden">
-          <div className="absolute top-0 left-0 w-1.5 h-full bg-[var(--eva-purple)] opacity-30 shadow-[0_0_20px_var(--eva-purple)]" />
-          <h2 className="text-[clamp(1rem,1.5vw,1.25rem)] font-black text-[var(--text-primary)] uppercase italic tracking-tighter mb-[clamp(1.5rem,4vh,2.5rem)] flex items-center gap-4 font-sans">
-            <span className="p-[clamp(0.5rem,1vw,0.75rem)] bg-purple-700 rounded-2xl text-white shadow-2xl shadow-purple-500/40 group-hover:scale-110 transition-transform duration-500">
-              <svg xmlns="http://www.w3.org/2000/svg" className="w-[clamp(14px,1.2vw,18px)] h-[clamp(14px,1.2vw,18px)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
-            </span>
-            Quest Log
-            <span className="text-[clamp(8px,0.7vw,10px)] text-[var(--eva-green)] font-black ml-2 animate-pulse tracking-[0.3em] bg-[var(--eva-green)]/10 px-2.5 py-1 rounded-lg border border-[var(--eva-green)]/20 shadow-[0_0_10px_rgba(74,222,128,0.1)] uppercase italic">Established</span>
-          </h2>
-          <Dashboard 
-            memos={todoMemos} 
-            onToggle={handleToggle} 
-            onDelete={setDeleteTargetId} 
-            onRefresh={() => loadData(user?.id)} 
-            userId={user?.id} 
-            onAuthChange={handleAuthChange}
-          />
-        </section>
+        <main className="planner-content">
+          {(view === 'today' || view === 'week') && (
+            <Dashboard view={view} today={today} reference={reference} onReference={setReference} memos={groups.schedule}
+              onAdd={(date) => setCapture({ date })}
+              actions={{
+                onUpdate: update,
+                onDelete: setDeleteTargetId,
+                onOpenNote: openNote,
+                onToggle: async (id) => {
+                  const memo = groups.schedule.find((item) => item.id === id);
+                  if (memo) await update(id, { completed: !memo.completed });
+                },
+              }}
+            />
+          )}
 
-        <section className="bg-[var(--eva-green)]/[0.01] dark:bg-[var(--eva-green)]/[0.03] p-[clamp(1.5rem,5vw,4rem)] rounded-[clamp(2rem,5vw,3.5rem)] border border-[var(--border-subtle)] transition-all relative overflow-hidden">
-          <div className="absolute top-0 left-0 w-1.5 h-full bg-[var(--eva-green)] opacity-20 shadow-[0_0_20px_var(--eva-green)]" />
-          <h2 className="text-[clamp(1rem,1.5vw,1.25rem)] font-black text-[var(--text-primary)] uppercase italic tracking-tighter mb-[clamp(1.5rem,4vh,2.5rem)] flex items-center gap-4 font-sans">
-            <span className="p-[clamp(0.5rem,1vw,0.75rem)] bg-green-600 rounded-2xl text-white shadow-2xl shadow-green-500/40 font-sans">
-              <svg xmlns="http://www.w3.org/2000/svg" className="w-[clamp(14px,1.2vw,18px)] h-[clamp(14px,1.2vw,18px)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-            </span>
-            Archive Base
-          </h2>
-          <MemoList memos={archiveMemos} onDelete={setDeleteTargetId} onRefresh={() => loadData(user?.id)} userId={user?.id} />
-        </section>
-      </main>
+          {view === 'inbox' && (
+            <section className="space-y-5" aria-labelledby="inbox-title">
+              <div className="planner-view-heading"><h2 id="inbox-title">인박스</h2></div>
+              <div className="planner-panel space-y-3">
+                {groups.inbox.length === 0 && <p className="text-sm text-[var(--text-muted)]">정리할 항목이 없습니다.</p>}
+                {groups.inbox.map((memo) => (
+                  <article key={memo.id} className="planner-entry flex-wrap sm:flex-nowrap">
+                    <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm">{memo.content}</p>
+                    <div className="flex shrink-0 gap-2">
+                      <button className="planner-button" onClick={() => setCapture({ inbox: memo })}>정리하기</button>
+                      <button className="planner-button" onClick={() => setDeleteTargetId(memo.id)}>삭제</button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+          )}
 
-      <footer className="mt-auto py-[clamp(2rem,8vh,5rem)] border-t border-[var(--border-subtle)] w-full text-center text-[var(--eva-purple)]/30 dark:text-zinc-800 font-black uppercase tracking-[0.5em] text-[clamp(8px,0.7vw,10px)] italic">
-        MAGI SYSTEM STATUS: OPTIMAL • SECURITY LEVEL: AA
-      </footer>
+          {view === 'notes' && (
+            <section className="space-y-5" aria-labelledby="notes-title">
+              <div className="planner-view-heading"><h2 id="notes-title">노트</h2></div>
+              <MemoList memos={groups.notes} onDelete={setDeleteTargetId} onRefresh={refresh} userId={user?.id}
+                focusedNoteId={focusedNoteId} onCloseNote={() => setFocusedNoteId(undefined)} onCreateTask={(note) => setCapture({ note })} />
+            </section>
+          )}
+        </main>
+      </div>
 
-      <ConfirmModal 
+      {capture && <CaptureDialog seed={capture} userId={user?.id} onSave={saved} onClose={() => setCapture(null)} />}
+      <ConfirmModal
         isOpen={!!deleteTargetId}
-        title="Purge Fragment"
-        message="Permanently erase this data from MAGI memory core?"
+        title="항목을 삭제할까요?"
+        message="삭제한 항목은 목록에서 사라집니다."
+        confirmText="삭제"
+        cancelText="취소"
         onConfirm={() => {
-          if (deleteTargetId) handleDelete(deleteTargetId);
-          setDeleteTargetId(null);
+          if (deleteTargetId) void deleteMemo(deleteTargetId, user?.id).then(refresh).catch(() => setNotice('삭제하지 못했습니다.'));
+          setDeleteTargetId(undefined);
         }}
-        onCancel={() => setDeleteTargetId(null)}
+        onCancel={() => setDeleteTargetId(undefined)}
       />
-      <DataSync 
-        onSyncComplete={handleSyncComplete} 
-        userId={user?.id} 
-        isEnabled={isSyncEnabled} 
-        onSyncStateChange={setIsBackgroundSyncing}
-      />
+      <DataSync onSyncComplete={refresh} userId={user?.id} isEnabled={!!user?.id} onSyncStateChange={setIsBackgroundSyncing} />
     </div>
   );
 }

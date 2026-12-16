@@ -74,7 +74,9 @@ describe('/api/classify', () => {
 
     expect(response.status).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(String(fetchMock.mock.calls[0][0])).toContain('key=server-only-key');
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(new URL(url).search).toBe('');
+    expect(new Headers(options.headers).get('x-goog-api-key')).toBe('server-only-key');
     expect(payload).toMatchObject({
       category: 'TODO',
       priority: 'High',

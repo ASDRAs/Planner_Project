@@ -1,4 +1,4 @@
-﻿import '@testing-library/jest-dom';
+import '@testing-library/jest-dom';
 import { vi } from 'vitest';
 
 function extractUrl(url: unknown): string {
@@ -31,7 +31,7 @@ const fetchMock = vi.fn((url: Parameters<typeof fetch>[0]) => {
                 parts: [
                   {
                     text: JSON.stringify({
-                      category: 'STUDY',
+                      category: 'VAULT',
                       priority: 'Medium',
                       tags: ['streak'],
                       cleanContent: 'Mocked Content',
@@ -68,7 +68,7 @@ vi.mock('@xenova/transformers', () => ({
       normalizedInput.includes('?ㅽ듃?뚰겕') ||
       normalizedInput.includes('?밴컯')
     )
-      bestLabel = 'STUDY';
+      bestLabel = 'VAULT';
     else if (normalizedInput.includes('achievers') || normalizedInput.includes('?꾪닾 怨듭떇'))
       bestLabel = 'GAME_DESIGN';
     else if (normalizedInput.includes('鍮꾨?踰덊샇') || normalizedInput.includes('蹂댄뿕'))
