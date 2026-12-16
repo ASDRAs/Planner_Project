@@ -1,134 +1,51 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import Dashboard from './Dashboard';
-import { getRelativeDateString } from '@/lib/dateUtils';
 import type { Memo } from '@/lib/storage';
 
-vi.mock('@/lib/storage', () => ({
-  updateMemo: vi.fn(),
-}));
+const fixture = (id: string, content: string, targetDate: string, planner?: Memo['planner']): Memo => ({
+  id, content, targetDate, planner, category: 'TODO', createdAt: 0, completed: false, priority: 'Medium', tags: [],
+});
 
-vi.mock('@/lib/supabase', () => ({
-  validateSession: vi.fn().mockResolvedValue({ isValid: false, userId: null }),
-}));
+const today = '2026-12-16';
 
-function createMemo(id: string, content: string, dayOffset: number): Memo {
+function props() {
   return {
-    id,
-    content,
-    category: 'TODO',
-    priority: 'Medium',
-    tags: [],
-    createdAt: Date.now() + dayOffset,
-    targetDate: getRelativeDateString(dayOffset),
-    completed: false,
+    today,
+    reference: today,
+    onReference: vi.fn(),
+    onAdd: vi.fn(),
+    actions: { onToggle: vi.fn(async () => {}), onUpdate: vi.fn(async () => {}), onDelete: vi.fn(), onOpenNote: vi.fn() },
   };
 }
 
-describe('Dashboard quest schedule window', () => {
-  afterEach(() => {
-    vi.useRealTimers();
+describe('일정 화면', () => {
+  it('오늘 화면이 일정·할 일·밀린 할 일을 보여주고 미래 항목을 숨긴다', () => {
+    const config = props();
+    render(<Dashboard {...config} view="today" memos={[
+      fixture('a', '수업', today, { kind: 'appointment', dateRole: 'scheduled', time: '13:30' }),
+      fixture('b', '오늘 할 일 예시', today),
+      fixture('c', '놓친 마감', '2026-12-14', { kind: 'task', dateRole: 'deadline' }),
+      fixture('d', '미래 할 일', '2026-12-18'),
+    ]} />);
+    expect(screen.getByText('13:30')).toBeInTheDocument();
+    expect(screen.getByText('오늘 할 일 예시')).toBeInTheDocument();
+    expect(screen.getByText('놓친 마감')).toBeInTheDocument();
+    expect(screen.queryByText('미래 할 일')).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: '완료 처리' })[0]);
+    expect(config.actions.onToggle).toHaveBeenCalledWith('b');
   });
 
-  it('shows only yesterday through D+3 by default and expands future schedules from the bottom view button', () => {
-    const memos = [
-      createMemo('past', '범위 이전 일정', -2),
-      createMemo('yesterday', '어제 일정', -1),
-      createMemo('today', '오늘 일정', 0),
-      createMemo('three-days', '3일 후 일정', 3),
-      createMemo('four-days', '4일 후 일정', 4),
-    ];
-
-    render(
-      <Dashboard
-        memos={memos}
-        onToggle={vi.fn()}
-        onDelete={vi.fn()}
-        onRefresh={vi.fn()}
-      />
+  it('월요일부터 일요일까지 표시하고 다음 주로 이동한다', () => {
+    const config = props();
+    render(<Dashboard {...config} view="week" memos={[fixture('a', '일요일 일정', '2026-12-20')]} />);
+    const addButtons = screen.getAllByRole('button', { name: /에 추가$/ });
+    expect(addButtons.map((button) => button.getAttribute('aria-label'))).toEqual(
+      ['14', '15', '16', '17', '18', '19', '20'].map((day) => '2026-12-' + day + '에 추가'),
     );
-
-    expect(screen.queryByText('범위 이전 일정')).not.toBeInTheDocument();
-    expect(screen.getByText('어제 일정')).toBeInTheDocument();
-    expect(screen.getByText('오늘 일정')).toBeInTheDocument();
-    expect(screen.getByText('3일 후 일정')).toBeInTheDocument();
-    expect(screen.queryByText('4일 후 일정')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: /View Future Schedule/i }));
-
-    expect(screen.queryByText('범위 이전 일정')).not.toBeInTheDocument();
-    expect(screen.getByText('4일 후 일정')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Compact View/i })).toBeInTheDocument();
-  }, 10000);
-
-  it('keeps past schedules in the Past Log modal', async () => {
-    const memos = [
-      createMemo('past', '범위 이전 일정', -2),
-      createMemo('today', '오늘 일정', 0),
-    ];
-
-    render(
-      <Dashboard
-        memos={memos}
-        onToggle={vi.fn()}
-        onDelete={vi.fn()}
-        onRefresh={vi.fn()}
-      />
-    );
-
-    expect(screen.queryByText('범위 이전 일정')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: /Past Log/i }));
-
-    expect(await screen.findByText('범위 이전 일정')).toBeInTheDocument();
-  });
-
-  it('refreshes date sections after local midnight without a reload', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date(2026, 2, 10, 23, 59, 50));
-
-    const memos = [
-      createMemo('tomorrow', '자정 이후 오늘 일정', 1),
-    ];
-
-    render(
-      <Dashboard
-        memos={memos}
-        onToggle={vi.fn()}
-        onDelete={vi.fn()}
-        onRefresh={vi.fn()}
-      />
-    );
-
-    expect(screen.getByText('자정 이후 오늘 일정').closest('section')).toHaveTextContent('Tomorrow');
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(12_000);
-    });
-
-    expect(screen.getByText('자정 이후 오늘 일정').closest('section')).toHaveTextContent('Today');
-  });
-
-
-  it('keeps row edit and delete controls visible on mobile and reveals them only from the control cluster on desktop', () => {
-    render(
-      <Dashboard
-        memos={[createMemo('today', '오늘 일정', 0)]}
-        onToggle={vi.fn()}
-        onDelete={vi.fn()}
-        onRefresh={vi.fn()}
-      />
-    );
-
-    const editButton = screen.getByRole('button', { name: 'Edit' });
-    const deleteButton = screen.getByRole('button', { name: 'Delete' });
-    const controls = editButton.parentElement;
-
-    expect(deleteButton.parentElement).toBe(controls);
-    expect(controls).toHaveClass('opacity-100');
-    expect(controls).toHaveClass('md:opacity-0');
-    expect(controls).toHaveClass('md:hover:opacity-100');
-    expect(controls).toHaveClass('md:focus-within:opacity-100');
-    expect(controls?.className).not.toContain('group-hover');
+    fireEvent.click(screen.getByRole('button', { name: '다음 주' }));
+    expect(config.onReference).toHaveBeenCalledWith('2026-12-21');
+    fireEvent.click(addButtons[6]);
+    expect(config.onAdd).toHaveBeenCalledWith('2026-12-20');
   });
 });

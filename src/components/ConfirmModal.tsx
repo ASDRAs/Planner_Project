@@ -59,7 +59,7 @@ export default function ConfirmModal({
   return createPortal(
     <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-md animate-in fade-in duration-200 overflow-hidden" style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', transform: 'translateZ(0)' }} onClick={onCancel}>
       <div 
-        className="bg-[var(--bg-main)] w-full max-w-sm rounded-[40px] shadow-2xl border-2 border-[var(--eva-purple)]/30 p-8 md:p-10 animate-in zoom-in-95 duration-200 flex flex-col items-center text-center relative z-[10000]"
+        className="bg-[var(--bg-main)] w-full max-w-sm rounded-[40px] shadow-2xl border-2 border-[var(--accent)]/30 p-8 md:p-10 animate-in zoom-in-95 duration-200 flex flex-col items-center text-center relative z-[10000]"
         onClick={e => e.stopPropagation()}
       >
         {getIcon()}

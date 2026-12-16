@@ -1,233 +1,196 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { classifyMemo, ClassificationResult, Category } from '@/lib/classifier';
-import { getLocalMemos, saveMemo } from '@/lib/storage';
-import { saveTrainingLog } from '@/lib/memo/trainingLog';
-import { User } from '@supabase/supabase-js';
-import { getLocalDateString } from '@/lib/dateUtils';
-import { CATEGORY_VALUES } from '@/lib/constants';
+import { useEffect, useRef, useState } from 'react';
+import { captureMemos, previewCapture, suggestCapture, type CaptureDraft } from '@/lib/memo/capture';
+import { isPlannerDate, KIND_LABELS, PLANNER_KINDS, type PlannerKind } from '@/lib/memo/planner';
+import { parseLocalDate } from '@/lib/dateUtils';
+import { saveMemos, type Memo } from '@/lib/storage';
 
-interface MemoInputProps {
-  onSave: () => void;
-  user?: User | null;
+export interface CaptureSeed {
+  inbox?: Memo;
+  note?: Memo;
+  date?: string;
 }
 
-export default function MemoInput({ onSave, user }: MemoInputProps) {
-  const [text, setText] = useState('');
-  const [result, setResult] = useState<ClassificationResult | null>(null);
-  const [selectedCategory, setSelectedCategory] = useState<Category | null>(null);
-  const [isClassifying, setIsClassifying] = useState(false);
+interface MemoInputProps {
+  onSave: (destination: 'today' | 'week' | 'inbox' | 'notes', date?: string) => void;
+  userId?: string;
+  seed?: CaptureSeed;
+}
+
+const weekday = new Intl.DateTimeFormat('ko-KR', { weekday: 'short' });
+
+function prepare(raw: string, seed?: CaptureSeed): CaptureDraft {
+  const draft = previewCapture(raw);
+  if (seed?.note) return { ...draft, kind: 'task', folder: seed.note.folder, tags: seed.note.tags };
+  if (seed?.inbox) return {
+    ...draft,
+    folder: draft.folder ?? seed.inbox.folder,
+    tags: [...new Set([...seed.inbox.tags, ...draft.tags])],
+  };
+  if (seed?.date) return { ...draft, dates: draft.dates.length ? draft.dates : [seed.date] };
+  return draft;
+}
+
+export default function MemoInput({ onSave, userId, seed }: MemoInputProps) {
+  const initialText = seed?.inbox?.content ?? seed?.note?.content.split('\n')[0] ?? '';
+  const [raw, setRaw] = useState(initialText);
+  const [draft, setDraft] = useState(() => prepare(initialText, seed));
+  const [isSuggesting, setIsSuggesting] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const dateInputRefs = useRef<(HTMLInputElement | null)[]>([]);
-  const classifyRequestIdRef = useRef(0);
-  const latestTextRef = useRef(text);
-
-  const userId = user?.id;
-  const isSpecialUser = user?.email === 'asdra030522@gmail.com';
-
-  const getExistingFoldersMap = useCallback(() => {
-    const memos = getLocalMemos();
-    const folderMap: Record<string, Category> = {};
-
-    for (const memo of memos) {
-      if (memo.folder) {
-        folderMap[memo.folder] = memo.category;
-      }
-    }
-
-    for (const memo of memos) {
-      if (memo.folder && memo.category === 'STUDY') {
-        folderMap[memo.folder] = 'STUDY';
-      }
-    }
-
-    return folderMap;
-  }, []);
-
-  const handleClassify = useCallback(async (val: string) => {
-    const requestId = classifyRequestIdRef.current + 1;
-    classifyRequestIdRef.current = requestId;
-
-    if (!val.trim()) {
-      setResult(null);
-      setSelectedCategory(null);
-      setIsClassifying(false);
-      return;
-    }
-
-    setIsClassifying(true);
-    try {
-      const folderMap = getExistingFoldersMap();
-      const res = await classifyMemo(val, folderMap);
-      if (requestId !== classifyRequestIdRef.current || latestTextRef.current !== val) {
-        return;
-      }
-      setResult(res);
-      setSelectedCategory(res.category);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      if (requestId === classifyRequestIdRef.current) {
-        setIsClassifying(false);
-      }
-    }
-  }, [getExistingFoldersMap]);
+  const [error, setError] = useState('');
+  const manuallyEdited = useRef(false);
+  const saving = useRef(false);
 
   useEffect(() => {
-    if (!text.trim()) {
-      classifyRequestIdRef.current += 1;
-      setResult(null);
-      setSelectedCategory(null);
-      setIsClassifying(false);
-      return;
-    }
+    if (!raw.trim() || manuallyEdited.current) return;
+    const initial = prepare(raw, seed);
+    if (initial.kind) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setIsSuggesting(true);
+      const suggestion = await suggestCapture(raw, initial);
+      if (cancelled) return;
+      setIsSuggesting(false);
+      if (!manuallyEdited.current) {
+        setDraft((current) => ({ ...current, ...suggestion }));
+      }
+    }, 450);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [raw, seed]);
 
-    const timer = setTimeout(() => {
-      handleClassify(text);
-    }, 800);
-    return () => clearTimeout(timer);
-  }, [text, handleClassify]);
-
-  const handleTextChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const nextText = event.target.value;
-    latestTextRef.current = nextText;
-    setText(nextText);
-    setResult(null);
-    setSelectedCategory(null);
+  const changeRaw = (value: string) => {
+    manuallyEdited.current = false;
+    setRaw(value);
+    setDraft(prepare(value, seed));
+    setIsSuggesting(false);
+    setError('');
   };
 
-  const hasClassifiedCurrentText = !!result && result.rawInput === text;
+  const chooseKind = (kind: PlannerKind) => {
+    manuallyEdited.current = true;
+    setDraft((current) => ({
+      ...current,
+      kind,
+      dateRole: kind === 'note' ? 'record' : kind === 'appointment' || current.dateRole === 'record' ? 'scheduled' : current.dateRole,
+    }));
+  };
 
-  const handleSave = async () => {
-    if (!text.trim() || !hasClassifiedCurrentText || !result || !selectedCategory || isSaving) return;
-    
+  const save = async (inbox: boolean) => {
+    if (!raw.trim() || saving.current) return;
+    const sourceNoteId = seed?.note?.id ?? seed?.inbox?.planner?.sourceNoteId;
+    const items: Partial<Memo>[] = inbox ? [{
+      content: raw,
+      category: 'THOUGHT',
+      folder: draft.folder ?? seed?.inbox?.folder,
+      tags: seed?.inbox?.tags ?? [],
+      planner: { kind: 'inbox', sourceNoteId },
+    }] : captureMemos(draft, sourceNoteId);
+    if (items.length === 0) return;
+
+    saving.current = true;
     setIsSaving(true);
+    setError('');
     try {
-      const { priority, tags, folder, targetDates, subTasks, cleanContent, rawInput } = result;
-      const isTodo = selectedCategory === 'TODO';
-      const hasFolder = !!folder;
-      
-      const contentsToSave = isTodo && subTasks && subTasks.length > 0 
-        ? subTasks 
-        : [(isTodo || hasFolder) ? cleanContent : rawInput];
-      
-      const finalDates = targetDates && targetDates.length > 0 ? targetDates : [getLocalDateString()];
-
-      for (const content of contentsToSave) {
-        for (const date of finalDates) {
-          const finalMemo = await saveMemo({
-            content,
-            category: selectedCategory,
-            priority,
-            tags,
-            folder: folder || undefined,
-            targetDate: date
-          }, userId);
-          
-          await saveTrainingLog(result, finalMemo, userId);
-        }
-      }
-
-      setText('');
-      setResult(null);
-      setSelectedCategory(null);
-      onSave?.();
-    } catch (error: unknown) {
-      console.error("Save failed:", error);
-      if (error instanceof Error) {
-        alert(`저장에 실패했습니다: ${error.message}`);
-      } else {
-        alert("알 수 없는 오류가 발생했습니다.");
-      }
+      await saveMemos(items, userId, seed?.inbox?.id);
+      const destination = inbox ? 'inbox' : draft.kind === 'note' ? 'notes' : items[0].targetDate ? 'week' : 'today';
+      onSave(destination, items[0].targetDate);
+    } catch {
+      setError('저장하지 못했습니다. 입력을 유지했으니 다시 시도해 주세요.');
     } finally {
+      saving.current = false;
       setIsSaving(false);
     }
   };
 
-  const updateTargetDate = (index: number, newDate: string) => {
-    if (!result) return;
-    const newDates = [...(result.targetDates || [])];
-    newDates[index] = newDate;
-    setResult({ ...result, targetDates: newDates });
-  };
-
-  const openDatePicker = (index: number) => {
-    dateInputRefs.current[index]?.showPicker();
-  };
-
-  const categories = CATEGORY_VALUES;
+  const dates = draft.kind === 'note' ? draft.dates.slice(0, 1) : draft.dates;
+  const dateCount = new Set(dates.filter(Boolean)).size;
+  const canSave = !!draft.kind && !!draft.title.trim() && !!raw.trim()
+    && dates.every(Boolean) && (draft.kind !== 'appointment' || dateCount > 0);
+  const itemCount = draft.kind === 'note' ? 1 : Math.max(dateCount, 1);
 
   return (
-    <div className="w-full space-y-4 font-sans text-[var(--text-primary)]">
-      <div className="relative">
+    <div className="space-y-5">
+      {seed?.note && <p className="text-sm text-[var(--text-muted)]">원본 노트: {seed.note.content.split('\n')[0]}</p>}
+      <label className="block space-y-2 text-sm font-medium">
+        <span>한 줄 입력</span>
         <textarea
-          ref={textareaRef}
-          className="w-full min-h-[100px] p-5 md:p-6 text-[var(--text-primary)] bg-[var(--bg-main)]/50 border-2 border-[var(--eva-purple)]/10 focus:border-[var(--eva-purple)]/50 rounded-[28px] md:rounded-[32px] focus:ring-4 focus:ring-[var(--eva-purple)]/10 outline-none transition-all resize-none overflow-y-auto placeholder:text-[var(--text-primary)]/30 font-bold text-base md:text-lg leading-relaxed shadow-inner"
-          placeholder="예: 폴더명/ 생각 정리 또는 내일 할 일"
-          value={text}
-          onChange={handleTextChange}
+          autoFocus
+          rows={3}
+          className="planner-input w-full resize-y"
+          placeholder="예: 다음주 월화수 수업"
+          value={raw}
+          onChange={(event) => changeRaw(event.target.value)}
+          onKeyDown={(event) => {
+            if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+              event.preventDefault();
+              if (canSave) void save(false);
+            }
+          }}
         />
-        {isSpecialUser && !text && (
-          <div className="absolute left-6 bottom-4 flex items-center gap-2 text-[9px] font-black text-[var(--eva-purple)]/40 uppercase tracking-widest animate-in fade-in duration-700">
-            <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-            Pilot Tip: &quot;수업&quot; 키워드나 시간 형식을 포함하면 자동으로 수업 일정이 구성됩니다.
-          </div>
-        )}
-        {(isClassifying || isSaving) && (
-          <div className="absolute right-6 bottom-6 flex items-center gap-2">
-            <div className="w-5 h-5 border-2 border-[var(--eva-purple)] border-t-[var(--eva-green)] rounded-full animate-spin shadow-[0_0_10px_var(--eva-purple)]" />
-          </div>
-        )}
-      </div>
+      </label>
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 md:gap-6 px-2">
-        <div className="flex flex-wrap items-center gap-1.5 md:gap-2">
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              onClick={() => setSelectedCategory(cat)}
-              className={`px-4 py-2 rounded-xl text-[10px] font-black transition-all uppercase tracking-widest border-2 ${
-                selectedCategory === cat 
-                  ? 'bg-[var(--eva-purple)] text-white border-[var(--eva-purple)] shadow-lg shadow-[var(--eva-purple)]/20 scale-105' 
-                  : 'bg-[var(--bg-card)] text-[var(--text-primary)]/40 border-[var(--border-subtle)] hover:border-[var(--eva-purple)]/30'
-              }`}
-            >
-              {cat}
-            </button>
-          ))}
-        </div>
-
-        {hasClassifiedCurrentText && (() => {
-          const { priority, tags, folder, targetDates } = result;
-          return (
-            <div className="flex flex-wrap items-center gap-3 animate-in fade-in slide-in-from-bottom-2">
-              {selectedCategory === 'TODO' && targetDates?.map((date, idx) => (
-                <div key={idx} className="relative">
-                  <input type="date" ref={el => { dateInputRefs.current[idx] = el; }} value={date} onChange={(e) => updateTargetDate(idx, e.target.value)} className="absolute inset-0 w-0 h-0 opacity-0 overflow-hidden" />
-                  <button onClick={() => openDatePicker(idx)} className="text-[10px] md:text-xs font-black text-[var(--eva-purple)] bg-[var(--eva-purple)]/5 px-3 py-2 rounded-lg flex items-center gap-2 border border-[var(--eva-purple)]/10 hover:bg-[var(--eva-purple)]/10 transition-all active:scale-95 uppercase tracking-widest">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-                    {date}
-                  </button>
-                </div>
-              ))}
-              {folder && <span className="text-[10px] md:text-xs font-black text-[var(--eva-purple)] bg-[var(--eva-purple)]/10 px-3 py-2 rounded-lg border border-[var(--eva-purple)]/20 tracking-tighter uppercase italic">📁 {folder}</span>}
-              {tags && tags.map(tag => (
-                <span key={tag} className="text-[10px] md:text-xs font-black text-[var(--eva-green)] bg-[var(--eva-green)]/10 px-3 py-2 rounded-lg border border-[var(--eva-green)]/20 tracking-widest uppercase">#{tag}</span>
-              ))}
-              {priority === 'High' && (
-                <div className="flex items-center gap-2 px-3 py-2 bg-rose-500/10 rounded-lg border border-rose-500/20 animate-in zoom-in-95">
-                  <span className="w-1.5 h-1.5 bg-rose-500 rounded-full shadow-[0_0_8px_rose-500]" />
-                  <span className="text-[8px] font-black text-rose-500 uppercase tracking-widest">High Priority</span>
-                </div>
-              )}
-              <button onClick={handleSave} disabled={isClassifying || isSaving} className="flex-grow sm:flex-grow-0 px-8 py-3 bg-[var(--eva-purple)] hover:bg-[var(--eva-purple)]/90 text-white text-[10px] font-black rounded-xl transition-all shadow-xl shadow-[var(--eva-purple)]/30 active:scale-95 uppercase tracking-[0.2em] disabled:opacity-30 italic">
-                {isSaving ? 'Synchronizing...' : (isClassifying ? 'Analyzing' : 'Execute Deploy')}
+      {!!raw.trim() && (
+        <div className="space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] p-4">
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="항목 유형">
+            {PLANNER_KINDS.map((kind) => (
+              <button type="button" key={kind} className="planner-button" aria-pressed={draft.kind === kind} onClick={() => chooseKind(kind)}>
+                {KIND_LABELS[kind]}
               </button>
-            </div>
-          );
-        })()}
+            ))}
+            {isSuggesting && !draft.kind && <span role="status" className="text-xs text-[var(--text-muted)]">분류 확인 중</span>}
+          </div>
+          {draft.kind && (
+            <>
+              <label className="block space-y-1.5 text-sm">
+                <span>저장할 내용</span>
+                <textarea className="planner-input w-full resize-y" rows={2} value={draft.title}
+                  onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
+              </label>
+              {draft.kind === 'task' && (
+                <label className="flex items-center gap-2 text-sm">
+                  <span>날짜 용도</span>
+                  <select className="planner-input" value={draft.dateRole === 'deadline' ? 'deadline' : 'scheduled'}
+                    onChange={(event) => setDraft({ ...draft, dateRole: event.target.value === 'deadline' ? 'deadline' : 'scheduled' })}>
+                    <option value="scheduled">예정일</option>
+                    <option value="deadline">마감일</option>
+                  </select>
+                </label>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {dates.map((date, index) => (
+                  <div key={index} className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2">
+                    {isPlannerDate(date) && <span aria-hidden="true" className="text-xs font-semibold text-[var(--accent)]">{weekday.format(parseLocalDate(date))}</span>}
+                    <input className="py-2 text-sm" type="date" aria-label={'날짜 ' + (index + 1)} value={date}
+                      onChange={(event) => setDraft({ ...draft, dates: draft.dates.map((current, i) => i === index ? event.target.value : current) })} />
+                    <button type="button" className="planner-icon-button" aria-label={'날짜 ' + (index + 1) + ' 제거'}
+                      onClick={() => setDraft({ ...draft, dates: draft.kind === 'note' ? [] : dates.filter((_, i) => i !== index) })}>×</button>
+                  </div>
+                ))}
+                {(draft.kind !== 'note' || dates.length === 0) && (
+                  <button type="button" className="planner-button" onClick={() => setDraft({ ...draft, dates: [...dates, ''] })}>날짜 추가</button>
+                )}
+                {draft.kind !== 'note' && dates.some(Boolean) && (
+                  <label className="flex items-center gap-2 text-sm">
+                    <span>시간</span>
+                    <input className="planner-input" type="time" value={draft.time} onChange={(event) => setDraft({ ...draft, time: event.target.value })} />
+                  </label>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {error && <p role="alert" className="text-sm text-[var(--danger)]">{error}</p>}
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" disabled={!raw.trim() || isSaving} className="planner-button" onClick={() => void save(true)}>인박스에 저장</button>
+        <button type="button" disabled={!canSave || isSaving} className="planner-button planner-primary" onClick={() => void save(false)}>
+          {isSaving ? '저장 중' : draft.kind ? KIND_LABELS[draft.kind] + ' ' + itemCount + '건 저장' : '저장'}
+        </button>
       </div>
     </div>
   );

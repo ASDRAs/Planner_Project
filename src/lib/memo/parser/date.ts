@@ -1,4 +1,7 @@
 import { ParseContext, DateParseResult } from '../types';
+import { getLocalDateString, getRelativeDateString } from '../../dateUtils';
+
+const MONDAY_FIRST_WEEKDAYS = '월화수목금토일';
 
 function normalizeInlineWhitespacePreservingLineBreaks(text: string): string {
   return text
@@ -17,14 +20,6 @@ export function parseDateExpressions(input: string, context: ParseContext): Date
   const targetDates: string[] = [];
   const matchedPatterns: string[] = [];
 
-  // Helper to format date as YYYY-MM-DD
-  const formatDate = (d: Date) => {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
-  };
-
   const addMonthDay = (monthText: string, dayText: string, matchedText: string) => {
     const month = Number.parseInt(monthText, 10);
     const day = Number.parseInt(dayText, 10);
@@ -38,7 +33,7 @@ export function parseDateExpressions(input: string, context: ParseContext): Date
 
     if (!isValid) return false;
 
-    targetDates.push(formatDate(candidate));
+    targetDates.push(getLocalDateString(candidate));
     matchedPatterns.push(matchedText.trim());
     return true;
   };
@@ -69,35 +64,25 @@ export function parseDateExpressions(input: string, context: ParseContext): Date
     });
 
     if (matched) {
-      const d = new Date(now);
-      d.setDate(d.getDate() + offset);
-      targetDates.push(formatDate(d));
+      targetDates.push(getRelativeDateString(offset, now));
       matchedPatterns.push(pattern);
       cleanedText = cleanedText.trim();
     }
   }
 
-  // 2. Next week / This week weekdays (다음주 수요일, 이번주 금요일 등)
-  const weekdays: Record<string, number> = {
-    '일요일': 0, '월요일': 1, '화요일': 2, '수요일': 3, '목요일': 4, '금요일': 5, '토요일': 6,
-    '일': 0, '월': 1, '화': 2, '수': 3, '목': 4, '금': 5, '토': 6
-  };
-
-  const weekRegex = /(이번주|다음주)\s*(월요일|화요일|수요일|목요일|금요일|토요일|일요일|월|화|수|목|금|토|일)(까지|부터|에는|에|은|는)?/g;
-  cleanedText = cleanedText.replace(weekRegex, (full, weekPrefix, dayName) => {
-    const targetDay = weekdays[dayName];
-    const currentDay = now.getDay();
-    let offset = targetDay - currentDay;
-    
-    if (weekPrefix === '다음주') {
-      offset += 7;
+  // 2. Week-qualified weekdays and lists (다음 주 월화수, 이번주 금요일).
+  // The right boundary keeps a weekday character at the start of a word such as 수업 intact.
+  const weekRegex = /(^|[\s([{:,])(이번|다음)[ \t]*주[ \t]*([월화수목금토일](?:요일)?(?:[ \t]*(?:[,·][ \t]*)?[월화수목금토일](?:요일)?)*)(?:까지|부터|에는|에|은|는)?(?=$|[\s)\]}.,:!?])/g;
+  const daysSinceMonday = (now.getDay() + 6) % 7;
+  cleanedText = cleanedText.replace(weekRegex, (full, prefix, week, dayList) => {
+    const mondayOffset = (week === '다음' ? 7 : 0) - daysSinceMonday;
+    const weekdays = dayList.match(/[월화수목금토일](?:요일)?/g) ?? [];
+    for (const weekday of weekdays) {
+      const dayIndex = MONDAY_FIRST_WEEKDAYS.indexOf(weekday[0]);
+      targetDates.push(getRelativeDateString(mondayOffset + dayIndex, now));
     }
-
-    const d = new Date(now);
-    d.setDate(d.getDate() + offset);
-    targetDates.push(formatDate(d));
-    matchedPatterns.push(full);
-    return '';
+    matchedPatterns.push(full.slice(prefix.length));
+    return prefix;
   }).trim();
 
   // 3. Absolute dates (MM/DD, M월 D일, M.D.)
@@ -141,7 +126,7 @@ export function parseDateExpressions(input: string, context: ParseContext): Date
   cleanedText = normalizeInlineWhitespacePreservingLineBreaks(cleanedText);
 
   return {
-    targetDates: Array.from(new Set(targetDates)), // deduplicate
+    targetDates: [...new Set(targetDates)].sort(),
     cleanedText,
     matchedPatterns
   };

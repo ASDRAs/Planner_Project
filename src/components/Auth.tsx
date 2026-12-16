@@ -41,9 +41,9 @@ function GmailControlPanel({
       : 'Link a Gmail account to control the floating bubble inbox shortcut.';
 
   return (
-    <div className="space-y-3 rounded-2xl border border-[var(--eva-purple)]/15 bg-[var(--eva-purple)]/5 p-3">
+    <div className="space-y-3 rounded-2xl border border-[var(--accent)]/15 bg-[var(--accent)]/5 p-3">
       <div className="rounded-2xl border border-white/50 bg-white/60 px-3 py-3 dark:border-zinc-800/80 dark:bg-zinc-950/60">
-        <div className="text-[9px] font-black uppercase tracking-[0.3em] text-[var(--eva-purple)]/70">
+        <div className="text-[9px] font-black uppercase tracking-[0.3em] text-[var(--accent)]/70">
           Gmail Relay
         </div>
         <div className="mt-2 truncate text-sm font-black text-[var(--text-primary)]">
@@ -59,7 +59,7 @@ function GmailControlPanel({
           type="button"
           onClick={onLinkAction}
           disabled={isLoading}
-          className="rounded-2xl border border-[var(--eva-purple)]/25 bg-white/70 px-3 py-3 text-[10px] font-black uppercase tracking-[0.25em] text-[var(--eva-purple)] transition-all hover:bg-white disabled:opacity-60 dark:bg-zinc-950/70"
+          className="rounded-2xl border border-[var(--accent)]/25 bg-white/70 px-3 py-3 text-[10px] font-black uppercase tracking-[0.25em] text-[var(--accent)] transition-all hover:bg-white disabled:opacity-60 dark:bg-zinc-950/70"
         >
           {gmailStatus.accounts.length > 0 ? 'Link Another Gmail' : 'Link Gmail'}
         </button>
@@ -69,7 +69,7 @@ function GmailControlPanel({
             type="button"
             onClick={onRelinkAction}
             disabled={isLoading}
-            className="rounded-2xl border border-[var(--eva-purple)]/15 bg-[var(--eva-purple)] px-3 py-3 text-[10px] font-black uppercase tracking-[0.25em] text-white transition-all hover:brightness-110 disabled:opacity-60"
+            className="rounded-2xl border border-[var(--accent)]/15 bg-[var(--accent)] px-3 py-3 text-[10px] font-black uppercase tracking-[0.25em] text-white transition-all hover:brightness-110 disabled:opacity-60"
           >
             {activeAccount.requiresRelink ? 'Relink Active Gmail' : 'Reauth Active Gmail'}
           </button>
@@ -86,8 +86,8 @@ function GmailControlPanel({
               disabled={isLoading || account.isActive}
               className={`flex w-full items-center gap-3 rounded-2xl border px-3 py-3 text-left transition-all disabled:cursor-default disabled:opacity-70 ${
                 account.isActive
-                  ? 'border-[var(--eva-purple)]/30 bg-[var(--eva-purple)]/10'
-                  : 'border-zinc-200/70 bg-white/70 hover:border-[var(--eva-purple)]/30 hover:bg-white dark:border-zinc-800 dark:bg-zinc-950/60'
+                  ? 'border-[var(--accent)]/30 bg-[var(--accent)]/10'
+                  : 'border-zinc-200/70 bg-white/70 hover:border-[var(--accent)]/30 hover:bg-white dark:border-zinc-800 dark:bg-zinc-950/60'
               }`}
             >
               <div className="flex-1 min-w-0">
@@ -107,7 +107,7 @@ function GmailControlPanel({
               <div
                 className={`rounded-full px-2.5 py-1 text-[9px] font-black uppercase tracking-[0.22em] ${
                   account.isActive
-                    ? 'bg-[var(--eva-purple)] text-white'
+                    ? 'bg-[var(--accent)] text-white'
                     : 'bg-zinc-200/80 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
                 }`}
               >
@@ -327,18 +327,16 @@ export default function Auth() {
     }
   }, []);
 
-  const triggerLabel = user?.email ?? 'Pilot Access';
+  const triggerLabel = user?.email ?? '계정';
 
   return (
-    <div className="relative font-sans" ref={containerRef}>
+    <div className="relative min-w-0 font-sans" ref={containerRef}>
       <button
         type="button"
+        aria-label={user ? `Account: ${triggerLabel}` : 'Account'}
+        aria-expanded={isOpen}
         onClick={() => setIsOpen((current) => !current)}
-        className={`flex touch-manipulation select-none items-center gap-3 rounded-xl border px-3 py-1.5 shadow-sm transition-all ${
-          user
-            ? 'max-w-[260px] border-zinc-200 bg-zinc-50 text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300'
-            : 'border-zinc-200 bg-white/70 text-zinc-500 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950/70 dark:hover:text-white'
-        }`}
+        className="flex h-10 max-w-full touch-manipulation select-none items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-2.5 text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] sm:max-w-52 sm:px-3"
       >
         <div className="relative flex-shrink-0">
           {user ? (
@@ -362,7 +360,7 @@ export default function Auth() {
         </div>
 
         {user && (
-          <span className="truncate text-[10px] font-black uppercase tracking-tight">
+          <span className="truncate text-xs font-semibold">
             {triggerLabel}
           </span>
         )}
@@ -384,12 +382,12 @@ export default function Auth() {
       </button>
 
       {isOpen && (
-        <div className="absolute right-0 top-16 z-50 w-[min(22rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] rounded-[32px] border-2 border-[var(--eva-purple)]/30 bg-[var(--bg-main)] p-5 shadow-2xl animate-in fade-in zoom-in-95 duration-200 backdrop-blur-2xl">
+        <div className="absolute right-0 top-full z-50 mt-2 w-[min(22rem,calc(100vw-var(--planner-gutter)*2-1rem))] rounded-2xl border border-[var(--accent)]/30 bg-[var(--bg-card)] p-4 shadow-2xl sm:p-5">
           {user ? (
             <div className="space-y-4">
               <div className="rounded-2xl border border-[var(--border-subtle)] bg-white/40 px-4 py-3 dark:bg-zinc-950/40">
-                <div className="text-[9px] font-black uppercase tracking-[0.35em] text-[var(--eva-purple)]/60">
-                  Current Pilot
+                <div className="text-[9px] font-black uppercase tracking-[0.35em] text-[var(--accent)]/60">
+                  로그인한 계정
                 </div>
                 <div className="mt-2 truncate text-sm font-black text-[var(--text-primary)]">
                   {user.email}
@@ -415,8 +413,8 @@ export default function Auth() {
           ) : (
             <div className="space-y-5">
               <div className="space-y-1">
-                <h2 className="text-2xl font-black uppercase italic tracking-tighter text-[var(--text-primary)]">
-                  {isLogin ? 'Pilot Access' : 'Register Unit'}
+                <h2 className="font-display text-2xl font-bold text-[var(--text-primary)]">
+                  {isLogin ? '계정' : '계정 만들기'}
                 </h2>
               </div>
 
@@ -426,7 +424,7 @@ export default function Auth() {
                   placeholder="E-Mail Address"
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
-                  className="w-full rounded-2xl border-2 border-[var(--border-subtle)] bg-[var(--bg-input)] px-5 py-3.5 text-sm font-bold text-[var(--text-primary)] outline-none transition-all placeholder:text-[var(--text-primary)]/20 focus:border-[var(--eva-purple)]"
+                  className="w-full rounded-2xl border-2 border-[var(--border-subtle)] bg-[var(--bg-input)] px-5 py-3.5 text-sm font-bold text-[var(--text-primary)] outline-none transition-all placeholder:text-[var(--text-primary)]/20 focus:border-[var(--accent)]"
                   required
                 />
                 <input
@@ -434,13 +432,13 @@ export default function Auth() {
                   placeholder="Security Key"
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
-                  className="w-full rounded-2xl border-2 border-[var(--border-subtle)] bg-[var(--bg-input)] px-5 py-3.5 text-sm font-bold text-[var(--text-primary)] outline-none transition-all placeholder:text-[var(--text-primary)]/20 focus:border-[var(--eva-purple)]"
+                  className="w-full rounded-2xl border-2 border-[var(--border-subtle)] bg-[var(--bg-input)] px-5 py-3.5 text-sm font-bold text-[var(--text-primary)] outline-none transition-all placeholder:text-[var(--text-primary)]/20 focus:border-[var(--accent)]"
                   required
                 />
                 <button
                   type="submit"
                   disabled={isLoading}
-                  className="w-full rounded-2xl bg-[var(--eva-purple)] py-4 text-[11px] font-black uppercase italic tracking-widest text-white shadow-xl shadow-[var(--eva-purple)]/20 transition-all hover:scale-[1.02] active:scale-95"
+                  className="w-full rounded-2xl bg-[var(--accent)] py-4 text-[11px] font-black uppercase italic tracking-widest text-white shadow-xl shadow-[var(--accent)]/20 transition-all hover:scale-[1.02] active:scale-95"
                 >
                   {isLoading ? 'Accessing...' : isLogin ? 'Initialize Sync' : 'Execute Registry'}
                 </button>
@@ -449,9 +447,9 @@ export default function Auth() {
               <button
                 type="button"
                 onClick={() => setIsLogin((current) => !current)}
-                className="w-full text-center text-[10px] font-black uppercase tracking-widest text-[var(--eva-purple)]/60 transition-all hover:text-[var(--eva-purple)]"
+                className="w-full text-center text-[10px] font-black uppercase tracking-widest text-[var(--accent)]/60 transition-all hover:text-[var(--accent)]"
               >
-                {isLogin ? 'New Pilot? Create Account' : 'Existing Unit? Login'}
+                {isLogin ? '계정 만들기' : '로그인'}
               </button>
 
               <GmailControlPanel

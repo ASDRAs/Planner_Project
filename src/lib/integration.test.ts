@@ -2,10 +2,10 @@ import { describe, it, expect } from 'vitest';
 import { classifyMemo } from './classifier';
 
 describe('classifyMemo - Real-world Data Integration Test', () => {
-  it('STP/UTP 관련 메모를 STUDY로 분류하고 네트워크 태그를 달아야 함', async () => {
+  it('STP/UTP 관련 메모를 VAULT로 분류하고 네트워크 태그를 달아야 함', async () => {
     const input = "STP: 2중 차폐처리를 통해 외부 간섭을 줄임, UTP: 보통의 통신용 케이블";
     const result = await classifyMemo(input);
-    expect(result.category).toBe('STUDY');
+    expect(result.category).toBe('VAULT');
     expect(result.tags).toContain('네트워크');
   });
 
@@ -17,10 +17,10 @@ describe('classifyMemo - Real-world Data Integration Test', () => {
     expect(result.tags).toContain('플레이어유형');
   });
 
-  it('아마존 특강 및 이력서 작성법을 STUDY로 분류하고 커리어 태그를 달아야 함', async () => {
+  it('아마존 특강 및 이력서 작성법을 VAULT로 분류하고 커리어 태그를 달아야 함', async () => {
     const input = "아마존 특강: 임팩트 중심(숫자로 표현)의 이력서 작성법, output이 아닌 outcome 강조";
     const result = await classifyMemo(input);
-    expect(result.category).toBe('STUDY');
+    expect(result.category).toBe('VAULT');
   });
 
   it('중간고사/기말고사/과제 일정을 TODO로 분류하고 High Priority를 부여해야 함', async () => {
@@ -39,7 +39,7 @@ describe('classifyMemo - Real-world Data Integration Test', () => {
   it('AI 개발 및 개발 방법론 관련 메모를 올바르게 분류하고 태그를 달아야 함', async () => {
     const input = "AI 시대에는 TDD(Red-Green-Refactor)와 Spec-First 전략이 더욱 중요해진다.";
     const result = await classifyMemo(input);
-    expect(['STUDY', 'THOUGHT']).toContain(result.category);
+    expect(['VAULT', 'THOUGHT']).toContain(result.category);
     expect(result.tags).toContain('AI');
     expect(result.tags).toContain('개발방법론');
   });

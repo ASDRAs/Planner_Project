@@ -7,19 +7,25 @@ export interface RuleMatchResult {
   reasons: string[];
   stickyFolderContext?: {
     category: Category;
-    source: 'STUDY_PRIORITY' | 'EXISTING_FOLDER';
+    source: 'EXISTING_FOLDER';
   };
 }
 export function classifyByRules(input: string, hasDate: boolean, folder?: string, existingFolders?: Record<string, Category>): RuleMatchResult {
   const normalized = input.toLowerCase();
   let category: Category | null = null;
-  let priority: Priority = 'Medium';
+  const priority: Priority = /중요|긴급|필수|마감|시험|고사|수업|코드스케치/.test(normalized)
+    ? 'High'
+    : 'Medium';
   let confidence = 0.0;
   const reasons: string[] = [];
   let stickyFolderContext: RuleMatchResult['stickyFolderContext'];
 
+  if (hasDate) {
+    return { category: 'TODO', priority, confidence: 0.9, reasons: ['Date present'] };
+  }
+
   // Check Sticky Folders first
-  if (folder && existingFolders) {
+  if (folder && existingFolders && Object.hasOwn(existingFolders, folder)) {
     const existingCategory = existingFolders[folder];
     if (existingCategory) {
       category = existingCategory;
@@ -27,7 +33,7 @@ export function classifyByRules(input: string, hasDate: boolean, folder?: string
       reasons.push(`Folder "${folder}" already exists in ${existingCategory}`);
       stickyFolderContext = {
         category: existingCategory,
-        source: existingCategory === 'STUDY' ? 'STUDY_PRIORITY' : 'EXISTING_FOLDER'
+        source: 'EXISTING_FOLDER'
       };
       
       // We still run other signal checks for priority, but category is locked
@@ -36,10 +42,9 @@ export function classifyByRules(input: string, hasDate: boolean, folder?: string
 
   // TODO Signals
   const hasTodoVerbs = /사기|하기|가기|오기|제출|준비|버리기|청소|해지|예약|장보기|정비|갱신|답장|전화|주문/.test(normalized);
-  const isTodo = hasDate || hasTodoVerbs || /오늘|내일|모레|요일|종강/.test(normalized);
+  const isTodo = hasTodoVerbs || /오늘|내일|모레|요일|종강/.test(normalized);
 
-  // STUDY Signals
-  const isStudy = /공부|이론|정리|복습|학습|과목|교수|과제|시험|고사|출석|특강|강연|연습문제|알고리즘|운영체제|네트워크|데이터베이스|컴파일러|자료구조|컴퓨터구조/.test(normalized) || 
+  const isLearningNote = /공부|이론|정리|복습|학습|과목|교수|과제|시험|고사|출석|특강|강연|연습문제|알고리즘|운영체제|네트워크|데이터베이스|컴파일러|자료구조|컴퓨터구조/.test(normalized) ||
                   normalized.includes('stp') || normalized.includes('utp');
 
   // GAME_DESIGN signals must describe design/player/system concepts.
@@ -56,11 +61,6 @@ export function classifyByRules(input: string, hasDate: boolean, folder?: string
   // THOUGHT Signals
   const isThought = /철학|생각|가치관|의미|기도하다|신|낙서|아이디어|논리학|거증 책임|합리적|정체성|지혜/.test(normalized);
 
-  // Priority Logic
-  if (/중요|긴급|필수|마감|시험|고사|수업|코드스케치/.test(normalized)) {
-    priority = 'High';
-  }
-
   // Scoring logic - only if category not already set by sticky folder
   if (!category) {
     if (isVault) {
@@ -72,22 +72,21 @@ export function classifyByRules(input: string, hasDate: boolean, folder?: string
       confidence = 0.85;
       reasons.push('Matched GAME_DESIGN keywords');
     } else if (normalized.includes('과제') || normalized.includes('시험') || normalized.includes('고사')) {
-      // Academic tasks are high confidence STUDY or TODO
-      category = hasTodoVerbs ? 'TODO' : 'STUDY';
+      category = hasTodoVerbs ? 'TODO' : 'VAULT';
       confidence = 0.9;
       reasons.push('Matched Academic task keywords');
     } else if (isThought && normalized.includes('생각')) {
       category = 'THOUGHT';
       confidence = 0.9;
       reasons.push('Matched specific THOUGHT keywords');
-    } else if (isStudy) {
-      category = 'STUDY';
+    } else if (isLearningNote) {
+      category = hasTodoVerbs ? 'TODO' : 'VAULT';
       confidence = 0.8;
-      reasons.push('Matched STUDY keywords');
+      reasons.push('Matched learning keywords');
     } else if (isTodo) {
       category = 'TODO';
-      confidence = hasDate ? 0.9 : 0.75;
-      reasons.push(hasDate ? 'Date present' : 'Matched TODO action verbs');
+      confidence = 0.75;
+      reasons.push('Matched TODO action verbs');
     } else if (isThought) {
       category = 'THOUGHT';
       confidence = 0.8;

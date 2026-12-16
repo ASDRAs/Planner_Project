@@ -4,13 +4,13 @@ export const dynamic = 'force-static';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'NEON GENESIS ARCHIVE',
-    short_name: 'ARCHIVE',
-    description: 'Advanced MAGI Protocol - Neural Interface Planner',
+    name: '플래너',
+    short_name: '플래너',
+    description: '할 일, 일정, 노트를 관리하는 개인 플래너',
     start_url: '/',
     display: 'standalone',
-    background_color: '#050505',
-    theme_color: '#a78bfa',
+    background_color: '#f5f3f0',
+    theme_color: '#f5f3f0',
     icons: [
       {
         src: '/archive-app-icon-192.png',

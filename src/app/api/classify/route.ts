@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { classifyWithGemini, type LLMClassifyRequest } from '@/lib/memo/classify/llm';
+import { isCategory } from '@/lib/constants';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,9 +24,10 @@ function parseClassifyRequest(body: unknown): LLMClassifyRequest | null {
     return null;
   }
 
+  const forcedCategory = isObject(body.context) ? toOptionalString(body.context.forcedCategory) : undefined;
   const context = isObject(body.context)
     ? {
-        forcedCategory: toOptionalString(body.context.forcedCategory),
+        forcedCategory: isCategory(forcedCategory) ? forcedCategory : undefined,
         forcedFolder: toOptionalString(body.context.forcedFolder),
       }
     : undefined;

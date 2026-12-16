@@ -1,4 +1,4 @@
-export type Category = 'STUDY' | 'GAME_DESIGN' | 'VAULT' | 'THOUGHT' | 'TODO';
+export type Category = 'GAME_DESIGN' | 'VAULT' | 'THOUGHT' | 'TODO';
 export type Priority = 'High' | 'Medium' | 'Low';
 
 export interface ParseContext {
@@ -26,6 +26,6 @@ export interface ClassificationResult {
   reasons?: string[];
   stickyFolderContext?: {
     category: Category;
-    source: 'STUDY_PRIORITY' | 'EXISTING_FOLDER';
+    source: 'EXISTING_FOLDER';
   };
 }

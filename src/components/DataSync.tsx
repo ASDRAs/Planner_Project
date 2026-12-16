@@ -330,7 +330,7 @@ export default function DataSync({
           <button
             onClick={handleOpenGmail}
             disabled={!gmailStatus.linked || !gmailStatus.redirectUrl}
-            className="relative flex w-full touch-manipulation select-none items-center gap-3 rounded-2xl px-4 py-3 text-left text-[11px] font-black uppercase tracking-widest text-zinc-600 transition-all hover:bg-zinc-50 hover:text-[var(--eva-purple)] disabled:cursor-not-allowed disabled:opacity-45 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
+            className="relative flex w-full touch-manipulation select-none items-center gap-3 rounded-2xl px-4 py-3 text-left text-[11px] font-black uppercase tracking-widest text-zinc-600 transition-all hover:bg-zinc-50 hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-45 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
           >
             <svg
               xmlns="http://www.w3.org/2000/svg"
@@ -351,7 +351,7 @@ export default function DataSync({
               <div className="mt-1 truncate text-[9px] font-semibold normal-case tracking-normal text-zinc-500 dark:text-zinc-400">
                 {gmailStatus.linked
                   ? gmailStatus.activeEmailAddress || gmailStatus.emailAddress || 'Active linked Gmail'
-                  : 'Link Gmail from Pilot Access first.'}
+                  : '계정 메뉴에서 Gmail을 연결해 주세요.'}
               </div>
             </div>
           </button>
@@ -404,7 +404,7 @@ export default function DataSync({
             <button
               onClick={() => void performSync()}
               disabled={syncStatus === 'syncing'}
-              className="flex w-full touch-manipulation select-none items-center gap-3 rounded-2xl px-4 py-3 text-[11px] font-black uppercase tracking-widest text-zinc-600 transition-all hover:bg-zinc-50 hover:text-[var(--eva-purple)] disabled:opacity-50 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
+              className="flex w-full touch-manipulation select-none items-center gap-3 rounded-2xl px-4 py-3 text-[11px] font-black uppercase tracking-widest text-zinc-600 transition-all hover:bg-zinc-50 hover:text-[var(--accent)] disabled:opacity-50 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
             >
               <svg
                 xmlns="http://www.w3.org/2000/svg"
@@ -427,60 +427,18 @@ export default function DataSync({
         </div>
       )}
 
-      <div className="relative group">
-        <div
-          className={`absolute inset-[-8px] rounded-full border-2 border-dashed border-[var(--eva-purple)]/40 eva-spin-slow transition-opacity duration-500 sm:inset-[-10px] ${
-            isOpen ? 'opacity-45' : 'opacity-80'
-          }`}
-        />
-
-        <button
-          onClick={() => setIsOpen(!isOpen)}
-          className={`relative z-10 flex h-14 w-14 touch-manipulation items-center justify-center rounded-full shadow-2xl transition-all duration-500 active:scale-90 sm:h-16 sm:w-16 ${
-            isOpen
-              ? 'rotate-45 border-2 border-purple-400 bg-purple-600 text-white shadow-[0_0_35px_var(--eva-purple-glow)]'
-              : syncStatus === 'syncing'
-                ? 'animate-pulse bg-[var(--eva-purple)] text-white shadow-[0_0_25px_var(--eva-purple-glow)]'
-                : 'eva-glass border-2 border-[var(--eva-purple)]/60 text-[var(--eva-purple)] shadow-[0_0_25px_var(--eva-purple-glow)] hover:scale-110'
-          }`}
-        >
-          <div className="absolute inset-0 rounded-full bg-gradient-to-br from-[var(--eva-purple)]/20 to-transparent opacity-50" />
-
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="32"
-            height="32"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="3"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className={`relative z-20 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`}
-          >
-            {syncStatus === 'syncing' ? (
-              <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
-            ) : (
-              <>
-                <line
-                  x1="12"
-                  y1="5"
-                  x2="12"
-                  y2="19"
-                  className={`transition-all duration-500 ${isOpen ? 'text-white' : 'text-[var(--eva-purple)]'}`}
-                />
-                <line
-                  x1="5"
-                  y1="12"
-                  x2="19"
-                  y2="12"
-                  className={`transition-all duration-500 ${isOpen ? 'text-white' : 'text-[var(--eva-purple)]'}`}
-                />
-              </>
-            )}
-          </svg>
-        </button>
-      </div>
+      <button
+        type="button"
+        aria-label="동기화 및 데이터 관리"
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen(!isOpen)}
+        className="flex size-11 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--accent)] shadow-lg hover:bg-[var(--accent-soft)]"
+      >
+        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"
+          className={syncStatus === 'syncing' ? 'motion-safe:animate-spin' : undefined}>
+          <path d="M20 7a8 8 0 0 0-14-1L3 9m0 0h5M3 9V4m1 13a8 8 0 0 0 14 1l3-3m0 0h-5m5 0v5" />
+        </svg>
+      </button>
 
       <input
         type="file"

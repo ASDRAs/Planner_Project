@@ -3,7 +3,7 @@ import { parseDateExpressions } from './date';
 import { ParseContext } from '../types';
 
 describe('parseDateExpressions', () => {
-  const mockNow = new Date('2026-03-10'); // Tuesday
+  const mockNow = new Date(2026, 2, 10, 12); // Tuesday
   const context: ParseContext = {
     today: '2026-03-10',
     now: mockNow
@@ -38,6 +38,28 @@ describe('parseDateExpressions', () => {
     const result = parseDateExpressions('다음주 수요일까지 청소하기', context);
     expect(result.targetDates).toContain('2026-03-18');
     expect(result.cleanedText).toBe('청소하기');
+  });
+
+  it.each(['다음주 월화수 수업', '다음 주 월, 화요일, 수요일에 수업'])(
+    'expands a weekday list and preserves the task text: %s',
+    (input) => {
+      const result = parseDateExpressions(input, context);
+      expect(result.targetDates).toEqual(['2026-03-16', '2026-03-17', '2026-03-18']);
+      expect(result.cleanedText).toBe('수업');
+    }
+  );
+
+  it('treats Sunday as the last day of the week, including at a year boundary', () => {
+    const sundayContext = { today: '2027-01-03', now: new Date(2027, 0, 3, 12) };
+    const result = parseDateExpressions('이번 주 일월월 일정, 다음주 월 일정', sundayContext);
+    expect(result.targetDates).toEqual(['2026-12-28', '2027-01-03', '2027-01-04']);
+  });
+
+  it('does not read the first character of a task as an abbreviated weekday', () => {
+    const result = parseDateExpressions('다음주 수업 자료 정리', context);
+    expect(result.targetDates).toEqual([context.today]);
+    expect(result.cleanedText).toBe('다음주 수업 자료 정리');
+    expect(result.matchedPatterns).toEqual([]);
   });
 
   it('should parse "4/17"', () => {

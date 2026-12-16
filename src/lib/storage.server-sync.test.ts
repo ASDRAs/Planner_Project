@@ -45,7 +45,7 @@ vi.mock('./supabase', () => ({
   },
 }));
 
-import { deleteMemo, getLocalMemos, mergeMemos, saveMemo, syncMemos, updateMemo } from './storage';
+import { deleteMemo, getLocalMemos, importMemosFromJson, mergeMemos, saveMemo, saveMemos, syncMemos, updateMemo } from './storage';
 
 function createMemo(overrides: Partial<Memo>): Memo {
   return {
@@ -112,6 +112,59 @@ describe('storage server sync calls', () => {
       completed: true,
       userId: 'user-1',
     });
+  });
+
+  it('keeps every date pending locally when a batch upload fails', async () => {
+    upsertMock.mockResolvedValueOnce({ error: new Error('offline') });
+    const dates = ['2026-12-21', '2026-12-22', '2026-12-23'];
+    const memos = await saveMemos(
+      dates.map((targetDate) => ({ content: '수업', category: 'TODO', targetDate })),
+      'user-1',
+    );
+
+    expect(upsertMock).toHaveBeenCalledExactlyOnceWith(memos.map(({ id, targetDate }) =>
+      expect.objectContaining({ id, targetDate, userId: 'user-1' }),
+    ));
+    expect(getLocalMemos()).toMatchObject(dates.map((targetDate) => ({ targetDate, syncStatus: 'pending' })));
+    expect(new Set(memos.map(({ id }) => id)).size).toBe(3);
+  });
+
+  it('round-trips planner fields through existing columns without changing the user tags', async () => {
+    const appointment = await saveMemo({
+      category: 'TODO', targetDate: '2026-12-21', tags: ['수업', '::planner/v2::user'],
+      planner: { kind: 'appointment', dateRole: 'scheduled', time: '13:30', sourceNoteId: 'note-a' },
+    }, 'user-1');
+    const row = upsertMock.mock.calls[0][0][0];
+    expect(row).not.toHaveProperty('planner');
+    expect(row.tags).toHaveLength(3);
+    localStorage.clear();
+    remoteMemos.value = [row];
+    await syncMemos('user-1');
+    expect(getLocalMemos()).toMatchObject([{ id: appointment.id, tags: appointment.tags, planner: appointment.planner }]);
+  });
+
+  it('preserves a new batch saved while a previous cloud push is in flight', async () => {
+    await saveMemo({ content: '먼저 등록된 메모' });
+    let completePush!: () => void;
+    upsertMock.mockImplementationOnce(() => new Promise<{ error: null }>((resolve) => {
+      completePush = () => resolve({ error: null });
+    }));
+    const sync = syncMemos('user-1');
+    await vi.waitFor(() => expect(upsertMock).toHaveBeenCalledOnce());
+    const dates = ['2026-12-21', '2026-12-22', '2026-12-23'];
+    const batch = await saveMemos(dates.map((targetDate) => ({ content: '수업', targetDate })));
+    completePush();
+    await sync;
+    expect(getLocalMemos().map((memo) => memo.id)).toEqual(expect.arrayContaining(batch.map((item) => item.id)));
+    expect(getLocalMemos()).toHaveLength(4);
+  });
+
+  it('does not overwrite a remote-only newer memo with a backup that has no timestamps', async () => {
+    remoteMemos.value = [createMemo({ content: '클라우드 기존 내용', userId: 'user-1' })];
+    const backup = JSON.stringify([{ id: 'memo-1', content: '날짜 없는 백업 내용' }]);
+    expect(await importMemosFromJson(backup, 'user-1')).toBe(true);
+    expect(upsertMock).not.toHaveBeenCalled();
+    expect(getLocalMemos()).toMatchObject([{ id: 'memo-1', content: '클라우드 기존 내용' }]);
   });
 
   it('soft-deletes memos by upserting a deletedAt tombstone with userId', async () => {

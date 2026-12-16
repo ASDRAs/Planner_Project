@@ -1,87 +1,70 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import MemoInput from './MemoInput';
-import * as classifier from '@/lib/classifier';
+import { getLocalMemos, saveMemo } from '@/lib/storage';
+import * as capture from '@/lib/memo/capture';
 
-// Mock the classifier module
-vi.mock('@/lib/classifier', () => ({
-  classifyMemo: vi.fn(async (input: string) => ({
-    category: 'STUDY',
-    priority: 'Medium',
-    tags: ['네트워크'],
-    targetDates: ['2026-03-10'],
-    cleanContent: input,
-    rawInput: input,
-  }))
-}));
-
-describe('MemoInput Component', () => {
-  it('사용자가 텍스트를 입력하면 STUDY 뱃지가 나타나야 함', async () => {
-    render(<MemoInput />);
-    
-    const textarea = screen.getByPlaceholderText(/폴더명/i);
-    fireEvent.change(textarea, { target: { value: 'STP : 네트워크 간섭 방지' } });
-    
-    // Wait for the classifier to be called and UI to update
-    await waitFor(() => {
-      expect(screen.getByText('STUDY')).toBeInTheDocument();
-    });
-    
-    expect(screen.getByText(/네트워크/)).toBeInTheDocument();
+describe('공통 입력창', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.setSystemTime(new Date(2026, 11, 16, 12));
   });
 
-  it('우선순위가 High일 경우 특별한 표시가 되어야 함', async () => {
-    (classifier.classifyMemo as import('vitest').Mock).mockResolvedValueOnce({
-      category: 'TODO',
-      priority: 'High',
-      tags: [],
-      targetDates: ['2026-03-11'],
-      cleanContent: '시험 공부하기',
-      rawInput: '내일 시험 공부하기',
-    });
-
-    render(<MemoInput />);
-    
-    const textarea = screen.getByPlaceholderText(/폴더명/i);
-    fireEvent.change(textarea, { target: { value: '내일 시험 공부하기' } });
-
-    await waitFor(() => {
-      expect(screen.getByText('High Priority')).toBeInTheDocument();
-    });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
-  it('저장 버튼을 클릭하면 입력 필드가 초기화되어야 함', async () => {
+  function enter(text: string) {
+    fireEvent.change(screen.getByRole('textbox', { name: '한 줄 입력' }), { target: { value: text } });
+  }
+
+  it('요일 세 개를 보여주고 수정한 세 날짜에 일정을 저장한다', async () => {
     const onSave = vi.fn();
     render(<MemoInput onSave={onSave} />);
-    
-    const textarea = screen.getByPlaceholderText(/폴더명/i);
-    fireEvent.change(textarea, { target: { value: '저장할 메모' } });
-
-    await waitFor(() => {
-      expect(screen.getByText(/Deploy/i)).toBeInTheDocument();
-    });
-
-    const saveButton = screen.getByText(/Deploy/i);
-    fireEvent.click(saveButton);
-
-    await waitFor(() => {
-      expect(textarea).toHaveValue('');
-    });
-    expect(onSave).toHaveBeenCalled();
+    enter('다음주 월화수 수업');
+    expect(screen.getByLabelText('날짜 1')).toHaveValue('2026-12-21');
+    expect(screen.getByLabelText('날짜 2')).toHaveValue('2026-12-22');
+    expect(screen.getByLabelText('날짜 3')).toHaveValue('2026-12-23');
+    fireEvent.change(screen.getByLabelText('날짜 3'), { target: { value: '2026-12-24' } });
+    fireEvent.click(screen.getByRole('button', { name: '일정 3건 저장' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith('week', '2026-12-21'));
+    expect(getLocalMemos()).toMatchObject(['2026-12-21', '2026-12-22', '2026-12-24'].map((targetDate) => ({
+      content: '수업', targetDate, planner: { kind: 'appointment', dateRole: 'scheduled' },
+    })));
   });
 
-  it('입력이 바뀌면 이전 분류 결과를 저장 후보에서 제거해야 함', async () => {
-    render(<MemoInput onSave={vi.fn()} />);
+  it('LLM 제안이 끝나기 전에도 원문을 인박스에 저장한다', async () => {
+    const suggest = vi.spyOn(capture, 'suggestCapture').mockImplementation(() => new Promise(() => {}));
+    const onSave = vi.fn();
+    render(<MemoInput onSave={onSave} />);
+    enter('이건 뭘까');
+    await waitFor(() => expect(suggest).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: '인박스에 저장' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith('inbox', undefined));
+    expect(getLocalMemos()).toMatchObject([{ content: '이건 뭘까', planner: { kind: 'inbox' } }]);
+  });
 
-    const textarea = screen.getByPlaceholderText(/폴더명/i);
-    fireEvent.change(textarea, { target: { value: '첫 번째 메모' } });
+  it('인박스를 정리할 때 첫 항목의 ID를 보존한다', async () => {
+    const inbox = await saveMemo({ content: '다음주 월화수 수업', planner: { kind: 'inbox' } });
+    const onSave = vi.fn();
+    render(<MemoInput onSave={onSave} seed={{ inbox }} />);
+    fireEvent.click(screen.getByRole('button', { name: '일정 3건 저장' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+    const items = getLocalMemos();
+    expect(items).toHaveLength(3);
+    expect(items[0]).toMatchObject({ id: inbox.id, planner: { kind: 'appointment' } });
+  });
 
-    await waitFor(() => {
-      expect(screen.getByText(/Deploy/i)).toBeInTheDocument();
-    });
-
-    fireEvent.change(textarea, { target: { value: '수정된 메모' } });
-
-    expect(screen.queryByText(/Deploy/i)).not.toBeInTheDocument();
+  it('노트에서 만든 할 일에 원문 ID와 폴더를 보존한다', async () => {
+    const note = await saveMemo({ content: '참고 자료', folder: '수업', planner: { kind: 'note' } });
+    const onSave = vi.fn();
+    render(<MemoInput onSave={onSave} seed={{ note }} />);
+    fireEvent.click(screen.getByRole('button', { name: '할 일 1건 저장' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith('today', undefined));
+    expect(getLocalMemos()).toMatchObject([
+      { id: note.id, content: '참고 자료', planner: { kind: 'note' } },
+      { content: '참고 자료', folder: '수업', planner: { kind: 'task', sourceNoteId: note.id } },
+    ]);
   });
 });

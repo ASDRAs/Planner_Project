@@ -1,6 +1,7 @@
 import { Category, Priority } from './classifier';
 import { supabase } from './supabase';
 import { getLocalDateString } from './dateUtils';
+import { decodePlannerTags, encodePlannerTags, normalizePlannerFields, type PlannerFields } from './memo/planner';
 import {
   LOCAL_DELETED_MEMO_STORAGE_KEY,
   LOCAL_MEMO_STORAGE_KEY,
@@ -23,9 +24,15 @@ export interface Memo {
   updatedAt?: number;
   deletedAt?: number;
   syncStatus?: SyncStatus;
+  planner?: PlannerFields;
 }
 
-type RemoteMemo = Omit<Memo, 'syncStatus' | 'folder' | 'deletedAt'> & {
+type StoredMemo = Omit<Partial<Memo>, 'category'> & {
+  category?: Category | 'STUDY';
+  subject?: string;
+};
+
+type RemoteMemo = Omit<Memo, 'syncStatus' | 'folder' | 'deletedAt' | 'planner'> & {
   folder: string | null;
   deletedAt: number | null;
 };
@@ -62,13 +69,13 @@ function getMemoVersion(memo: Partial<Memo>): number {
   return Math.max(memo.updatedAt ?? 0, memo.deletedAt ?? 0, memo.createdAt ?? 0);
 }
 
-function normalizeMemo(memo: Partial<Memo> & { subject?: string }, userId?: string): Memo {
+function normalizeMemo(memo: StoredMemo, userId?: string): Memo {
   const createdAt = typeof memo.createdAt === 'number' ? memo.createdAt : Date.now();
 
   return {
     id: memo.id || crypto.randomUUID(),
     content: memo.content || memo.subject || '',
-    category: memo.category || 'THOUGHT',
+    category: memo.category === 'STUDY' ? 'VAULT' : memo.category || 'THOUGHT',
     priority: memo.priority || 'Medium',
     tags: Array.isArray(memo.tags) ? memo.tags : [],
     createdAt,
@@ -80,10 +87,11 @@ function normalizeMemo(memo: Partial<Memo> & { subject?: string }, userId?: stri
     order: typeof memo.order === 'number' ? memo.order : 0,
     deletedAt: typeof memo.deletedAt === 'number' ? memo.deletedAt : undefined,
     syncStatus: memo.syncStatus,
+    planner: normalizePlannerFields(memo.planner),
   };
 }
 
-function dedupeMemosByNewestVersion(memos: Memo[]): Memo[] {
+function dedupeMemosByNewestVersion(memos: StoredMemo[]): Memo[] {
   const deduped = new Map<string, Memo>();
 
   for (const memo of memos.map((item) => normalizeMemo(item))) {
@@ -99,7 +107,7 @@ function dedupeMemosByNewestVersion(memos: Memo[]): Memo[] {
 function readStoredMemos(): Memo[] {
   if (typeof window === 'undefined') return [];
   const parsed = parseJson<unknown>(localStorage.getItem(LOCAL_MEMO_STORAGE_KEY), []);
-  return Array.isArray(parsed) ? dedupeMemosByNewestVersion(parsed as Memo[]) : [];
+  return Array.isArray(parsed) ? dedupeMemosByNewestVersion(parsed as StoredMemo[]) : [];
 }
 
 function writeStoredMemos(memos: Memo[]): void {
@@ -126,7 +134,10 @@ async function fetchRemoteMemos(userId: string, timeoutMs = DEFAULT_TIMEOUT_MS):
   );
 
   if (error) throw error;
-  return ((data as Memo[]) ?? []).map((memo) => normalizeMemo(memo, userId));
+  return ((data as StoredMemo[]) ?? []).map((memo) => normalizeMemo({
+    ...memo,
+    ...decodePlannerTags(Array.isArray(memo.tags) ? memo.tags : []),
+  }, userId));
 }
 
 function toRemoteMemo(memo: Memo, userId: string): RemoteMemo {
@@ -136,7 +147,7 @@ function toRemoteMemo(memo: Memo, userId: string): RemoteMemo {
     content: normalized.content,
     category: normalized.category,
     priority: normalized.priority,
-    tags: normalized.tags,
+    tags: encodePlannerTags(normalized.tags, normalized.planner),
     createdAt: normalized.createdAt,
     targetDate: normalized.targetDate,
     completed: normalized.completed,
@@ -156,11 +167,11 @@ function saveRawLocalMemos(memos: Memo[]): void {
   writeStoredMemos(memos);
 }
 
-function markMemosSynced(ids: string[]): void {
-  if (ids.length === 0) return;
-  const syncedIds = new Set(ids);
+function markMemosSynced(memos: Memo[]): void {
+  if (memos.length === 0) return;
+  const syncedVersions = new Map(memos.map((memo) => [memo.id, getMemoVersion(memo)]));
   saveRawLocalMemos(getRawLocalMemos().map((memo) =>
-    syncedIds.has(memo.id) ? { ...memo, syncStatus: 'synced' } : memo
+    syncedVersions.get(memo.id) === getMemoVersion(memo) ? { ...memo, syncStatus: 'synced' } : memo
   ));
 }
 
@@ -206,34 +217,44 @@ export async function fetchMemos(userId?: string): Promise<Memo[]> {
 }
 
 export async function saveMemo(memoData: Partial<Memo>, userId?: string): Promise<Memo> {
+  const [memo] = await saveMemos([memoData], userId);
+  return memo;
+}
+
+export async function saveMemos(memosData: Partial<Memo>[], userId?: string, inboxId?: string): Promise<Memo[]> {
+  if (memosData.length === 0) return [];
+
   const localMemos = getLocalMemos();
+  const inbox = inboxId ? localMemos.find((memo) => memo.id === inboxId && memo.planner?.kind === 'inbox') : undefined;
+  if (inboxId && !inbox) throw new Error('이미 정리되었거나 삭제된 인박스 항목입니다.');
   const maxOrder = localMemos.reduce((max, memo) => Math.max(max, memo.order ?? 0), 0);
   const now = Date.now();
+  const defaultDate = getLocalDateString(new Date(now));
 
-  const newMemo: Memo = {
+  const newMemos: Memo[] = memosData.map((memoData, index) => ({
     ...memoData,
-    id: crypto.randomUUID(),
+    id: index === 0 && inbox ? inbox.id : crypto.randomUUID(),
     content: memoData.content || '',
     category: memoData.category || 'THOUGHT',
     priority: memoData.priority || 'Medium',
     tags: memoData.tags || [],
-    createdAt: now,
-    updatedAt: now,
-    targetDate: memoData.targetDate || getLocalDateString(),
+    createdAt: index === 0 && inbox ? inbox.createdAt : now,
+    updatedAt: index === 0 && inbox ? Math.max(now, getMemoVersion(inbox) + 1) : now,
+    targetDate: memoData.targetDate || defaultDate,
     completed: false,
-    order: maxOrder + 1,
+    order: index === 0 && inbox ? inbox.order : maxOrder + index + 1,
     userId: userId || undefined,
     syncStatus: userId ? 'pending' : 'synced',
-  };
+  }));
 
-  saveRawLocalMemos([...getRawLocalMemos(), newMemo]);
+  saveRawLocalMemos([...getRawLocalMemos().filter((memo) => memo.id !== inboxId), ...newMemos]);
 
   if (userId) {
     try {
-      const { error } = await withTimeout(supabase.from('memos').upsert([toRemoteMemo(newMemo, userId)]));
+      const { error } = await withTimeout(supabase.from('memos').upsert(newMemos.map((memo) => toRemoteMemo(memo, userId))));
       if (error) throw error;
-      markMemosSynced([newMemo.id]);
-      return { ...newMemo, syncStatus: 'synced' };
+      markMemosSynced(newMemos);
+      return newMemos.map((memo) => ({ ...memo, syncStatus: 'synced' }));
     } catch (error: unknown) {
       if (error instanceof Error) {
         console.error(`Save failed on server: ${error.message}`);
@@ -241,7 +262,7 @@ export async function saveMemo(memoData: Partial<Memo>, userId?: string): Promis
     }
   }
 
-  return newMemo;
+  return newMemos;
 }
 
 export async function updateMemo(id: string, updates: Partial<Memo>, userId?: string): Promise<void> {
@@ -251,7 +272,7 @@ export async function updateMemo(id: string, updates: Partial<Memo>, userId?: st
     const updatedMemo: Memo = {
       ...memos[index],
       ...updates,
-      updatedAt: Date.now(),
+      updatedAt: Math.max(Date.now(), getMemoVersion(memos[index]) + 1),
       syncStatus: userId ? 'pending' : 'synced',
     };
     memos[index] = updatedMemo;
@@ -261,7 +282,7 @@ export async function updateMemo(id: string, updates: Partial<Memo>, userId?: st
       try {
         const { error } = await withTimeout(supabase.from('memos').upsert([toRemoteMemo(updatedMemo, userId)]));
         if (error) throw error;
-        markMemosSynced([id]);
+        markMemosSynced([updatedMemo]);
       } catch {
         console.warn('Update failed on server.');
       }
@@ -279,7 +300,7 @@ export async function deleteMemo(id: string, userId?: string): Promise<void> {
     return;
   }
 
-  const now = Date.now();
+  const now = Math.max(Date.now(), getMemoVersion(memos[index]) + 1);
   const tombstone: Memo = {
     ...memos[index],
     updatedAt: now,
@@ -292,7 +313,7 @@ export async function deleteMemo(id: string, userId?: string): Promise<void> {
   try {
     const { error } = await withTimeout(supabase.from('memos').upsert([toRemoteMemo(tombstone, userId)]));
     if (error) throw error;
-    markMemosSynced([id]);
+    markMemosSynced([tombstone]);
   } catch (error: unknown) {
     console.warn('[Storage] Server delete failed, will retry on sync:', error);
   }
@@ -307,7 +328,7 @@ export async function syncToCloud(userId: string): Promise<void> {
       supabase.from('memos').upsert(localMemos.map((memo) => toRemoteMemo(memo, userId)))
     );
     if (error) throw error;
-    markMemosSynced(localMemos.map((memo) => memo.id));
+    markMemosSynced(localMemos);
   } catch {
     console.error('Cloud backup failed.');
   }
@@ -320,22 +341,19 @@ export async function importMemosFromJson(json: string, userId?: string): Promis
       throw new Error('Backup file format is invalid.');
     }
 
-    const processed: Memo[] = parsed.map((memo: Partial<Memo> & { subject?: string }) => ({
-      ...normalizeMemo(memo, userId),
-      syncStatus: userId ? 'pending' : 'synced',
-    }));
+    const existing = getRawLocalMemos();
+    const processed: Memo[] = parsed.map((memo: StoredMemo) => {
+      // A dated backup cannot be inferred from the time it was imported.
+      const createdAt = memo.createdAt ?? memo.updatedAt ?? (memo.id ? 0 : undefined);
+      return {
+        ...normalizeMemo({ ...memo, createdAt }, userId),
+        syncStatus: userId ? 'pending' : 'synced',
+      };
+    });
 
-    if (userId) {
-      const { error } = await withTimeout(
-        supabase.from('memos').upsert(processed.map((memo) => toRemoteMemo(memo, userId)))
-      );
-      if (error) throw error;
-      processed.forEach((memo) => {
-        memo.syncStatus = 'synced';
-      });
-    }
-
-    saveRawLocalMemos(processed);
+    // Prefer the existing record on equal versions, including deletion tombstones.
+    saveRawLocalMemos([...processed, ...existing]);
+    if (userId) await syncMemos(userId);
     return true;
   } catch (error: unknown) {
     if (error instanceof Error) {
@@ -416,8 +434,6 @@ function buildMemoMergePlan(localMemos: Memo[], remoteMemos: Memo[], userId: str
 export async function syncMemos(userId: string, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<SyncResult> {
   try {
     const pendingDeletedIds = getDeletedIds();
-    let localMemosForMerge = getRawLocalMemos();
-
     if (pendingDeletedIds.length > 0) {
       const { error: deleteError } = await supabase
         .from('memos')
@@ -428,12 +444,12 @@ export async function syncMemos(userId: string, timeoutMs = DEFAULT_TIMEOUT_MS):
       if (deleteError) throw deleteError;
 
       const pendingDeletedIdSet = new Set(pendingDeletedIds);
-      localMemosForMerge = localMemosForMerge.filter((memo) => !pendingDeletedIdSet.has(memo.id));
-      saveRawLocalMemos(localMemosForMerge);
-      saveDeletedIds([]);
+      saveRawLocalMemos(getRawLocalMemos().filter((memo) => !pendingDeletedIdSet.has(memo.id)));
+      saveDeletedIds(getDeletedIds().filter((id) => !pendingDeletedIdSet.has(id)));
     }
 
     const remoteMemos = await fetchRemoteMemos(userId, timeoutMs);
+    const localMemosForMerge = getRawLocalMemos();
     const plan = buildMemoMergePlan(localMemosForMerge, remoteMemos, userId);
 
     if (plan.push.length > 0) {
@@ -444,9 +460,24 @@ export async function syncMemos(userId: string, timeoutMs = DEFAULT_TIMEOUT_MS):
     }
 
     const pushedIds = new Set(plan.push.map((memo) => memo.id));
-    saveRawLocalMemos(plan.merged.map((memo) =>
-      pushedIds.has(memo.id) ? { ...memo, syncStatus: 'synced' } : memo
-    ));
+    const mergedById = new Map(plan.merged.map((memo) => [
+      memo.id,
+      pushedIds.has(memo.id) ? { ...memo, syncStatus: 'synced' as const } : memo,
+    ]));
+    const beforeById = new Map(localMemosForMerge.map((memo) => [memo.id, memo]));
+    // The user may have saved another item while the remote write was in flight.
+    const latestMemos = getRawLocalMemos();
+    const latestIds = new Set(latestMemos.map((memo) => memo.id));
+    for (const id of beforeById.keys()) {
+      if (!latestIds.has(id)) mergedById.delete(id);
+    }
+    for (const latest of latestMemos) {
+      const before = beforeById.get(latest.id);
+      if (!before || getMemoVersion(latest) !== getMemoVersion(before)) {
+        mergedById.set(latest.id, latest);
+      }
+    }
+    saveRawLocalMemos([...mergedById.values()]);
 
     return { ok: true, pulled: plan.pulled, pushed: plan.push.length, conflicts: plan.conflicts };
   } catch (error: unknown) {
@@ -479,7 +510,7 @@ export async function updateMemosOrder(orderedMemos: Memo[], userId?: string): P
       supabase.from('memos').upsert(updatedMemos.map((memo) => toRemoteMemo(memo, userId)))
     );
     if (error) throw error;
-    markMemosSynced(updatedMemos.map((memo) => memo.id));
+    markMemosSynced(updatedMemos);
   } catch {
     // intentionally ignored; local state already updated
   }
@@ -504,9 +535,16 @@ export async function mergeMemos(ids: string[], userId?: string): Promise<void> 
       tags: Array.from(new Set(selectedMemos.flatMap((memo) => memo.tags))),
       folder: baseMemo.folder,
       targetDate: baseMemo.targetDate,
+      planner: baseMemo.planner,
     },
     userId
   );
+
+  for (const memo of localMemos) {
+    if (memo.planner?.sourceNoteId && ids.includes(memo.planner.sourceNoteId)) {
+      await updateMemo(memo.id, { planner: { ...memo.planner, sourceNoteId: newMemo.id } }, userId);
+    }
+  }
 
   for (const id of ids) {
     if (id !== newMemo.id) {

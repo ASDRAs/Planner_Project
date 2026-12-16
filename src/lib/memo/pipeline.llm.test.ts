@@ -29,4 +29,14 @@ describe('memo pipeline LLM cleanup', () => {
     expect(classifyWithLLMMock).toHaveBeenCalled();
     expect(result.cleanContent).toBe('첫 번째 줄\n두 번째 줄');
   });
+
+  it('still classifies and preserves the memo when Gemini is unavailable', async () => {
+    classifyWithLLMMock.mockRejectedValueOnce(new Error('LLM Classification failed'));
+
+    const result = await processMemo('첫 번째 줄\n두 번째 줄');
+    expect(classifyWithLLMMock).toHaveBeenCalledOnce();
+    expect(result.category).toBe('THOUGHT');
+    expect(result.cleanContent).toBe('첫 번째 줄\n두 번째 줄');
+    expect(result.reasons).not.toContain('LLM fallback used');
+  });
 });
