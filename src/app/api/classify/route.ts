@@ -4,6 +4,7 @@ import { isCategory } from '@/lib/constants';
 import { isPlannerDate, isPlannerKind, isPlannerTime } from '@/lib/memo/planner';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 20;
 
 const MAX_INPUT_LENGTH = 5000;
 

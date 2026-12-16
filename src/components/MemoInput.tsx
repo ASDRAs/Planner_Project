@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { captureMemos, previewCapture, suggestCapture, type CaptureDraft } from '@/lib/memo/capture';
 import { isLLMClassifierConfigured } from '@/lib/memo/classify/llm';
 import { isPlannerDate, KIND_LABELS, PLANNER_KINDS, type PlannerKind } from '@/lib/memo/planner';
@@ -46,19 +46,22 @@ export default function MemoInput({ onSave, userId, seed, inline = false, existi
   const manuallyEdited = useRef(false);
   const saving = useRef(false);
 
+  const requestSuggestion = useEffectEvent((text: string, initial: CaptureDraft, signal: AbortSignal) => (
+    suggestCapture(text, initial, {
+      existingNoteTags,
+      forcedKind: seed?.note ? 'task' : undefined,
+      seedDate: seed?.date,
+      signal,
+    })
+  ));
+
   useEffect(() => {
     if (!raw.trim() || manuallyEdited.current) return;
     const initial = prepare(raw, seed);
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       if (manuallyEdited.current) return;
-      const suggestion = await suggestCapture(raw, initial, {
-        existingNoteTags,
-        inheritedTags: seed?.note?.tags ?? seed?.inbox?.tags,
-        forcedKind: seed?.note ? 'task' : undefined,
-        seedDate: seed?.date,
-        signal: controller.signal,
-      });
+      const suggestion = await requestSuggestion(raw, initial, controller.signal);
       if (controller.signal.aborted || manuallyEdited.current) return;
       setIsSuggesting(false);
       setDraft({ ...initial, ...suggestion });
@@ -67,7 +70,7 @@ export default function MemoInput({ onSave, userId, seed, inline = false, existi
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [raw, seed, existingNoteTags]);
+  }, [raw, seed]);
 
   const changeRaw = (value: string) => {
     manuallyEdited.current = false;
@@ -154,7 +157,12 @@ export default function MemoInput({ onSave, userId, seed, inline = false, existi
                 {KIND_LABELS[kind]}
               </button>
             ))}
-            {isSuggesting && <span role="status" className="text-xs text-[var(--text-muted)]">AI가 날짜와 유형을 확인 중</span>}
+            {isSuggesting && (
+              <>
+                <span role="status" className="text-xs text-[var(--text-muted)]">AI가 날짜와 유형을 확인 중</span>
+                <button type="button" className="planner-button" onClick={() => editDraft({})}>직접 입력</button>
+              </>
+            )}
             {draft.usedRuleFallback && <span role="status" className="text-xs text-[var(--text-muted)]">AI 응답을 받지 못해 기본 판별 결과를 표시합니다.</span>}
           </div>
           {draft.kind && (

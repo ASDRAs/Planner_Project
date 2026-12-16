@@ -53,6 +53,7 @@ export interface LLMClassifyRequest {
 
 const MODEL_CANDIDATES = ['gemini-3.5-flash-lite', 'gemini-3.6-flash'] as const;
 const CLASSIFY_TIMEOUT_MS = 12_000;
+const CAPTURE_CLIENT_TIMEOUT_MS = 15_000;
 const PRIORITY_VALUES: Priority[] = ['High', 'Medium', 'Low'];
 const CLASSIFICATION_SCHEMA = {
   type: 'object',
@@ -149,6 +150,10 @@ function parseClassification(value: unknown, capture?: CaptureContext): LLMClass
 }
 
 async function classifyViaAppRoute(request: LLMClassifyRequest, signal?: AbortSignal): Promise<LLMClassifyResult> {
+  if (request.context?.capture) {
+    const timeout = AbortSignal.timeout(CAPTURE_CLIENT_TIMEOUT_MS);
+    signal = signal ? AbortSignal.any([timeout, signal]) : timeout;
+  }
   const response = await fetch('/api/classify', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
