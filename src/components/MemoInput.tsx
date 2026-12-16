@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { captureMemos, previewCapture, suggestCapture, type CaptureDraft } from '@/lib/memo/capture';
 import { isLLMClassifierConfigured } from '@/lib/memo/classify/llm';
 import { isPlannerDate, KIND_LABELS, PLANNER_KINDS, type PlannerKind } from '@/lib/memo/planner';
@@ -37,6 +37,7 @@ function prepare(raw: string, seed?: CaptureSeed): CaptureDraft {
 }
 
 export default function MemoInput({ onSave, userId, seed, inline = false, existingNoteTags = noTags }: MemoInputProps) {
+  const inputId = useId();
   const initialText = seed?.inbox?.content ?? seed?.note?.content.split('\n')[0] ?? '';
   const [raw, setRaw] = useState(initialText);
   const [draft, setDraft] = useState(() => prepare(initialText, seed));
@@ -130,12 +131,17 @@ export default function MemoInput({ onSave, userId, seed, inline = false, existi
   return (
     <div className={inline ? 'space-y-3' : 'space-y-5'}>
       {seed?.note && <p className="text-sm text-[var(--text-muted)]">원본 노트: {seed.note.content.split('\n')[0]}</p>}
-      <label className="block space-y-2 text-sm font-medium">
-        <span className={inline ? 'text-base font-semibold' : undefined}>{inline ? '한 줄로 추가' : '한 줄 입력'}</span>
+      <div className={inline ? 'space-y-4' : 'space-y-2'}>
+        {inline ? (
+          <h2 className="planner-capture-title"><label htmlFor={inputId}>한 줄로 추가</label></h2>
+        ) : (
+          <label htmlFor={inputId} className="block text-sm font-medium">한 줄 입력</label>
+        )}
         <textarea
+          id={inputId}
           autoFocus={!inline}
           rows={inline ? 2 : 3}
-          className="planner-input w-full resize-y"
+          className={'planner-input w-full resize-y' + (inline ? ' planner-capture-input' : '')}
           placeholder={inline ? '예: 내일 오후 2시 수업' : '예: 다음주 월화수 수업'}
           disabled={isSaving}
           value={raw}
@@ -147,7 +153,7 @@ export default function MemoInput({ onSave, userId, seed, inline = false, existi
             }
           }}
         />
-      </label>
+      </div>
 
       {!!raw.trim() && (
         <fieldset disabled={isSaving} className="min-w-0 space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] p-4">
