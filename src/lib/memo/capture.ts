@@ -90,7 +90,6 @@ export function previewCapture(raw: string, now: Date = new Date()): CaptureDraf
 
 interface CaptureSuggestionOptions {
   existingNoteTags?: string[];
-  inheritedTags?: string[];
   forcedKind?: PlannerKind;
   seedDate?: string;
   signal?: AbortSignal;
@@ -98,9 +97,9 @@ interface CaptureSuggestionOptions {
 }
 
 export async function suggestCapture(raw: string, draft: CaptureDraft, {
-  existingNoteTags = [], inheritedTags = [], forcedKind, seedDate, signal, now = new Date(),
+  existingNoteTags = [], forcedKind, seedDate, signal, now = new Date(),
 }: CaptureSuggestionOptions = {}): Promise<Partial<CaptureDraft>> {
-  const { content, tags } = readCaptureText(raw);
+  const { content } = readCaptureText(raw);
   if (!content.trim()) return {};
   const fallbackKind = draft.kind ?? (draft.dates.length === 0 && !draft.time ? 'note' : null);
   if (!isLLMClassifierConfigured()) return { kind: fallbackKind };
@@ -112,16 +111,14 @@ export async function suggestCapture(raw: string, draft: CaptureDraft, {
     }, signal);
     if (!result.capture) return { kind: fallbackKind, usedRuleFallback: true };
     const { dates, time, dateRole } = result.capture;
-    const kind = result.plannerKind ?? (dates.length === 0 && !time ? 'note' : null);
-    const savedTags = [...new Set([...inheritedTags, ...tags])];
-    const tagKeys = new Set(savedTags.map((tag) => tag.trim().toLowerCase()));
+    const kind = result.plannerKind ?? draft.kind ?? (dates.length === 0 && !time ? 'note' : null);
+    const tagKeys = new Set(draft.tags.map((tag) => tag.trim().toLowerCase()));
     return {
       kind,
       title: kind === 'note' || !kind ? content.trim() : result.cleanContent,
       dates: dates.length > 0 ? dates : seedDate ? [seedDate] : [],
       dateRole: kind === 'note' ? 'record' : kind === 'task' && dateRole === 'deadline' ? 'deadline' : 'scheduled',
       time: kind === 'note' ? '' : time,
-      tags: savedTags,
       recommendedTags: kind === 'note' ? result.tags.filter((tag) => !tagKeys.has(tag.toLowerCase())) : [],
       category: result.category,
       priority: result.priority,

@@ -14,6 +14,7 @@ describe('공통 입력창', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   function enter(text: string) {
@@ -127,5 +128,40 @@ describe('공통 입력창', () => {
     await act(async () => { resolve({ dates: ['2026-12-19'] }); });
     expect(screen.getByLabelText('날짜 1')).toHaveValue('2026-12-20');
     expect(screen.getByRole('button', { name: '일정 1건 저장' })).toBeEnabled();
+  });
+
+  it('AI가 유형을 생략해도 기존 유형과 태그를 보존하고 AI 날짜를 적용한다', async () => {
+    vi.spyOn(llm, 'isLLMClassifierConfigured').mockReturnValue(true);
+    vi.spyOn(llm, 'classifyWithLLM').mockResolvedValue({
+      category: 'TODO', priority: 'Medium', tags: [], cleanContent: '수업',
+      capture: { dates: ['2026-12-20'], time: '14:00', dateRole: 'scheduled' },
+    });
+    const onSave = vi.fn();
+    render(<MemoInput onSave={onSave} />);
+    enter('내일 수업 #전공');
+    await waitFor(() => expect(screen.getByLabelText('날짜 1')).toHaveValue('2026-12-20'));
+    fireEvent.click(screen.getByRole('button', { name: '일정 1건 저장' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith('week', '2026-12-20'));
+    expect(getLocalMemos()).toMatchObject([{ tags: ['전공', '수업'], planner: { kind: 'appointment', time: '14:00' } }]);
+  });
+
+  it('AI 연결이 끝나지 않으면 제한 시간 뒤 기본 분류로 저장할 수 있다', async () => {
+    vi.spyOn(llm, 'isLLMClassifierConfigured').mockReturnValue(true);
+    const timeout = new AbortController();
+    const createTimeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal);
+    const fetchMock = vi.fn((_url, options: RequestInit) => new Promise((_resolve, reject) => {
+      options.signal?.addEventListener('abort', () => reject(options.signal?.reason), { once: true });
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const onSave = vi.fn();
+    render(<MemoInput onSave={onSave} />);
+    enter('내일 수업');
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    expect(createTimeout).toHaveBeenCalledWith(15_000);
+    expect(screen.getByRole('button', { name: '일정 1건 저장' })).toBeDisabled();
+    await act(async () => { timeout.abort(); });
+    expect(screen.getByRole('status')).toHaveTextContent('기본 판별 결과');
+    fireEvent.click(screen.getByRole('button', { name: '일정 1건 저장' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith('week', '2026-12-17'));
   });
 });
