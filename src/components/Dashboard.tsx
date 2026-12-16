@@ -262,7 +262,7 @@ export default function Dashboard({ view, memos, today, reference, actions, onRe
 
   return (
     <section aria-labelledby="schedule-heading" className="planner-schedule space-y-5">
-      <div className="planner-view-heading">
+      <div className="planner-view-heading planner-today-heading">
         <div>
           <p className="planner-kicker">오늘</p>
           <h2 id="schedule-heading">{headingFormat.format(parseLocalDate(today || getLocalDateString()))}</h2>
