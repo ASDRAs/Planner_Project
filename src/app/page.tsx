@@ -182,7 +182,7 @@ export default function Home() {
             <span aria-live="polite" className="text-xs text-[var(--text-muted)]">{isSyncing || isBackgroundSyncing ? '동기화 중' : notice}</span>
           </div>
           <div className="flex min-w-0 items-center gap-2">
-            <button className="planner-button planner-primary shrink-0" onClick={() => {
+            <button className={'planner-button shrink-0' + (view === 'today' ? '' : ' planner-primary')} onClick={() => {
               if (view === 'today') document.querySelector<HTMLTextAreaElement>('#today-capture textarea')?.focus();
               else setCapture({});
             }}>+ 새 항목</button>
@@ -192,7 +192,7 @@ export default function Home() {
 
         <main className="planner-content" data-view={view}>
           {view === 'today' && (
-            <section id="today-capture" aria-label="빠른 입력" className="planner-panel planner-quick-capture">
+            <section id="today-capture" aria-label="빠른 입력" className="planner-quick-capture">
               <MemoInput inline userId={user?.id} existingNoteTags={existingNoteTags} onSave={(destination, date) => saved(destination, date, true)} />
             </section>
           )}

@@ -131,7 +131,7 @@ export default function MemoInput({ onSave, userId, seed, inline = false, existi
   return (
     <div className={inline ? 'space-y-3' : 'space-y-5'}>
       {seed?.note && <p className="text-sm text-[var(--text-muted)]">원본 노트: {seed.note.content.split('\n')[0]}</p>}
-      <div className={inline ? 'space-y-4' : 'space-y-2'}>
+      <div className={inline ? 'planner-capture-field' : 'space-y-2'}>
         {inline ? (
           <h2 className="planner-capture-title"><label htmlFor={inputId}>한 줄로 추가</label></h2>
         ) : (
