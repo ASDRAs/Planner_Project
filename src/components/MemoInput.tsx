@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { captureMemos, previewCapture, suggestCapture, type CaptureDraft } from '@/lib/memo/capture';
+import { isLLMClassifierConfigured } from '@/lib/memo/classify/llm';
 import { isPlannerDate, KIND_LABELS, PLANNER_KINDS, type PlannerKind } from '@/lib/memo/planner';
 import { parseLocalDate } from '@/lib/dateUtils';
 import { saveMemos, type Memo } from '@/lib/storage';
@@ -17,9 +18,11 @@ interface MemoInputProps {
   userId?: string;
   seed?: CaptureSeed;
   inline?: boolean;
+  existingNoteTags?: string[];
 }
 
 const weekday = new Intl.DateTimeFormat('ko-KR', { weekday: 'short' });
+const noTags: string[] = [];
 
 function prepare(raw: string, seed?: CaptureSeed): CaptureDraft {
   const draft = previewCapture(raw);
@@ -33,11 +36,11 @@ function prepare(raw: string, seed?: CaptureSeed): CaptureDraft {
   return draft;
 }
 
-export default function MemoInput({ onSave, userId, seed, inline = false }: MemoInputProps) {
+export default function MemoInput({ onSave, userId, seed, inline = false, existingNoteTags = noTags }: MemoInputProps) {
   const initialText = seed?.inbox?.content ?? seed?.note?.content.split('\n')[0] ?? '';
   const [raw, setRaw] = useState(initialText);
   const [draft, setDraft] = useState(() => prepare(initialText, seed));
-  const [isSuggesting, setIsSuggesting] = useState(false);
+  const [isSuggesting, setIsSuggesting] = useState(() => !!initialText.trim() && isLLMClassifierConfigured());
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
   const manuallyEdited = useRef(false);
@@ -46,42 +49,49 @@ export default function MemoInput({ onSave, userId, seed, inline = false }: Memo
   useEffect(() => {
     if (!raw.trim() || manuallyEdited.current) return;
     const initial = prepare(raw, seed);
-    if (initial.kind) return;
-    let cancelled = false;
+    const controller = new AbortController();
     const timer = window.setTimeout(async () => {
-      setIsSuggesting(true);
-      const suggestion = await suggestCapture(raw, initial);
-      if (cancelled) return;
+      if (manuallyEdited.current) return;
+      const suggestion = await suggestCapture(raw, initial, {
+        existingNoteTags,
+        inheritedTags: seed?.note?.tags ?? seed?.inbox?.tags,
+        forcedKind: seed?.note ? 'task' : undefined,
+        seedDate: seed?.date,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted || manuallyEdited.current) return;
       setIsSuggesting(false);
-      if (!manuallyEdited.current) {
-        setDraft((current) => ({ ...current, ...suggestion }));
-      }
-    }, 450);
+      setDraft({ ...initial, ...suggestion });
+    }, 650);
     return () => {
-      cancelled = true;
+      controller.abort();
       window.clearTimeout(timer);
     };
-  }, [raw, seed]);
+  }, [raw, seed, existingNoteTags]);
 
   const changeRaw = (value: string) => {
     manuallyEdited.current = false;
     setRaw(value);
     setDraft(prepare(value, seed));
-    setIsSuggesting(false);
+    setIsSuggesting(!!value.trim() && isLLMClassifierConfigured());
     setError('');
   };
 
-  const chooseKind = (kind: PlannerKind) => {
+  const editDraft = (changes: Partial<CaptureDraft>) => {
     manuallyEdited.current = true;
-    setDraft((current) => ({
-      ...current,
+    setIsSuggesting(false);
+    setDraft((current) => ({ ...current, ...changes }));
+  };
+
+  const chooseKind = (kind: PlannerKind) => {
+    editDraft({
       kind,
-      dateRole: kind === 'note' ? 'record' : kind === 'appointment' || current.dateRole === 'record' ? 'scheduled' : current.dateRole,
-    }));
+      dateRole: kind === 'note' ? 'record' : kind === 'appointment' || draft.dateRole === 'record' ? 'scheduled' : draft.dateRole,
+    });
   };
 
   const save = async (inbox: boolean) => {
-    if (!raw.trim() || saving.current) return;
+    if (!raw.trim() || saving.current || (!inbox && !canSave)) return;
     const sourceNoteId = seed?.note?.id ?? seed?.inbox?.planner?.sourceNoteId;
     const items: Partial<Memo>[] = inbox ? [{
       content: raw,
@@ -110,7 +120,7 @@ export default function MemoInput({ onSave, userId, seed, inline = false }: Memo
 
   const dates = draft.kind === 'note' ? draft.dates.slice(0, 1) : draft.dates;
   const dateCount = new Set(dates.filter(Boolean)).size;
-  const canSave = !!draft.kind && !!draft.title.trim() && !!raw.trim()
+  const canSave = !isSuggesting && !!draft.kind && !!draft.title.trim() && !!raw.trim()
     && dates.every(Boolean) && (draft.kind !== 'appointment' || dateCount > 0);
   const itemCount = draft.kind === 'note' ? 1 : Math.max(dateCount, 1);
 
@@ -144,25 +154,42 @@ export default function MemoInput({ onSave, userId, seed, inline = false }: Memo
                 {KIND_LABELS[kind]}
               </button>
             ))}
-            {isSuggesting && !draft.kind && <span role="status" className="text-xs text-[var(--text-muted)]">분류 확인 중</span>}
+            {isSuggesting && <span role="status" className="text-xs text-[var(--text-muted)]">AI가 날짜와 유형을 확인 중</span>}
+            {draft.usedRuleFallback && <span role="status" className="text-xs text-[var(--text-muted)]">AI 응답을 받지 못해 기본 판별 결과를 표시합니다.</span>}
           </div>
           {draft.kind && (
             <>
               <label className="block space-y-1.5 text-sm">
                 <span>저장할 내용</span>
                 <textarea className="planner-input w-full resize-y" rows={2} value={draft.title}
-                  onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
+                  onChange={(event) => editDraft({ title: event.target.value })} />
               </label>
               {draft.tags.length > 0 && (
                 <ul className="flex flex-wrap gap-2 text-xs text-[var(--text-muted)]" aria-label="저장할 태그">
                   {draft.tags.map((tag) => <li className="planner-note-tag" key={tag}>#{tag}</li>)}
                 </ul>
               )}
+              {draft.kind === 'note' && !!draft.recommendedTags?.length && (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
+                  <span>추천 태그</span>
+                  <ul className="flex min-w-0 flex-wrap gap-2" aria-label="추천 태그">
+                    {draft.recommendedTags.map((tag) => (
+                      <li key={tag} className="min-w-0">
+                        <button type="button" className="planner-note-tag planner-memo-text max-w-full text-left"
+                          aria-label={'추천 태그 ' + tag + ' 제거'}
+                          onClick={() => editDraft({ recommendedTags: draft.recommendedTags?.filter((label) => label !== tag) })}>
+                          #{tag} <span aria-hidden="true">×</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {draft.kind === 'task' && (
                 <label className="flex items-center gap-2 text-sm">
                   <span>날짜 용도</span>
                   <select className="planner-input" value={draft.dateRole === 'deadline' ? 'deadline' : 'scheduled'}
-                    onChange={(event) => setDraft({ ...draft, dateRole: event.target.value === 'deadline' ? 'deadline' : 'scheduled' })}>
+                    onChange={(event) => editDraft({ dateRole: event.target.value === 'deadline' ? 'deadline' : 'scheduled' })}>
                     <option value="scheduled">예정일</option>
                     <option value="deadline">마감일</option>
                   </select>
@@ -173,18 +200,18 @@ export default function MemoInput({ onSave, userId, seed, inline = false }: Memo
                   <div key={index} className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2">
                     {isPlannerDate(date) && <span aria-hidden="true" className="text-xs font-semibold text-[var(--accent)]">{weekday.format(parseLocalDate(date))}</span>}
                     <input className="py-2 text-sm" type="date" aria-label={'날짜 ' + (index + 1)} value={date}
-                      onChange={(event) => setDraft({ ...draft, dates: draft.dates.map((current, i) => i === index ? event.target.value : current) })} />
+                      onChange={(event) => editDraft({ dates: draft.dates.map((current, i) => i === index ? event.target.value : current) })} />
                     <button type="button" className="planner-icon-button" aria-label={'날짜 ' + (index + 1) + ' 제거'}
-                      onClick={() => setDraft({ ...draft, dates: draft.kind === 'note' ? [] : dates.filter((_, i) => i !== index) })}>×</button>
+                      onClick={() => editDraft({ dates: draft.kind === 'note' ? [] : dates.filter((_, i) => i !== index) })}>×</button>
                   </div>
                 ))}
                 {(draft.kind !== 'note' || dates.length === 0) && (
-                  <button type="button" className="planner-button" onClick={() => setDraft({ ...draft, dates: [...dates, ''] })}>날짜 추가</button>
+                  <button type="button" className="planner-button" onClick={() => editDraft({ dates: [...dates, ''] })}>날짜 추가</button>
                 )}
                 {draft.kind !== 'note' && dates.some(Boolean) && (
                   <label className="flex items-center gap-2 text-sm">
                     <span>시간</span>
-                    <input className="planner-input" type="time" value={draft.time} onChange={(event) => setDraft({ ...draft, time: event.target.value })} />
+                  <input className="planner-input" type="time" value={draft.time} onChange={(event) => editDraft({ time: event.target.value })} />
                   </label>
                 )}
               </div>

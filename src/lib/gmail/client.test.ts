@@ -39,7 +39,7 @@ describe('gmail client helpers', () => {
     vi.restoreAllMocks();
     window.localStorage.clear();
     vi.clearAllMocks();
-    Reflect.deleteProperty(window as Window & Record<string, unknown>, '__TAURI_INTERNALS__');
+    Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
   });
 
   it('does not flag existing unread mail as new on first observation', () => {
@@ -147,7 +147,7 @@ describe('gmail client helpers', () => {
   it('opens Gmail through the Tauri bridge when running inside the desktop shell', async () => {
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
     const invokeMock = vi.mocked(invoke);
-    (window as Window & Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    Reflect.set(window, '__TAURI_INTERNALS__', {});
 
     await openGmailInboxWindow(buildGmailInboxUrl('pilot@gmail.com'));
 
@@ -183,7 +183,7 @@ describe('gmail client helpers', () => {
 
   it('shows one Windows notification per new active Gmail message in the floating shell', async () => {
     const invokeMock = vi.mocked(invoke);
-    (window as Window & Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    Reflect.set(window, '__TAURI_INTERNALS__', {});
 
     const status = createStatus({
       unreadCount: 1,
