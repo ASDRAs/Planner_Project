@@ -9,6 +9,7 @@ import DataSync from '@/components/DataSync';
 import Auth from '@/components/Auth';
 import ConfirmModal from '@/components/ConfirmModal';
 import { getLocalDateString } from '@/lib/dateUtils';
+import { captureTagCandidates } from '@/lib/memo/classify/llm';
 import { memoKind } from '@/lib/memo/planner';
 import { fetchMemos, getLocalMemos, deleteMemo, updateMemo, type Memo } from '@/lib/storage';
 import { supabase } from '@/lib/supabase';
@@ -21,9 +22,10 @@ const views = [
 ] as const;
 type View = (typeof views)[number][0];
 
-function CaptureDialog({ seed, userId, onClose, onSave }: {
+function CaptureDialog({ seed, userId, existingNoteTags, onClose, onSave }: {
   seed: CaptureSeed;
   userId?: string;
+  existingNoteTags: string[];
   onClose: () => void;
   onSave: (view: View, date?: string) => void;
 }) {
@@ -38,7 +40,7 @@ function CaptureDialog({ seed, userId, onClose, onSave }: {
         <h2 id="capture-title" className="text-xl font-bold">{seed.inbox ? '인박스 정리' : seed.note ? '노트에서 할 일 만들기' : '새 항목'}</h2>
         <button type="button" className="planner-icon-button" aria-label="입력 닫기" onClick={() => dialog.current?.close()}>×</button>
       </div>
-      <MemoInput seed={seed} userId={userId} onSave={onSave} />
+      <MemoInput seed={seed} userId={userId} existingNoteTags={existingNoteTags} onSave={onSave} />
     </dialog>
   );
 }
@@ -128,6 +130,7 @@ export default function Home() {
     }
     return { schedule, inbox, notes };
   }, [memos]);
+  const existingNoteTags = useMemo(() => captureTagCandidates(groups.notes.flatMap((note) => note.tags)), [groups.notes]);
 
   const openNote = (id: string) => {
     if (!groups.notes.some((memo) => memo.id === id)) {
@@ -190,7 +193,7 @@ export default function Home() {
         <main className="planner-content" data-view={view}>
           {view === 'today' && (
             <section id="today-capture" aria-label="빠른 입력" className="planner-panel planner-quick-capture">
-              <MemoInput inline userId={user?.id} onSave={(destination, date) => saved(destination, date, true)} />
+              <MemoInput inline userId={user?.id} existingNoteTags={existingNoteTags} onSave={(destination, date) => saved(destination, date, true)} />
             </section>
           )}
           {(view === 'today' || view === 'week') && (
@@ -240,7 +243,7 @@ export default function Home() {
         </main>
       </div>
 
-      {capture && <CaptureDialog seed={capture} userId={user?.id} onSave={saved} onClose={() => setCapture(null)} />}
+      {capture && <CaptureDialog seed={capture} userId={user?.id} existingNoteTags={existingNoteTags} onSave={saved} onClose={() => setCapture(null)} />}
       <ConfirmModal
         isOpen={!!deleteTargetId}
         title="항목을 삭제할까요?"

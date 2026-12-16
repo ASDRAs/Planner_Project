@@ -24,7 +24,7 @@ export function isPlannerKind(value: unknown): value is PlannerKind {
   return PLANNER_KINDS.some((kind) => kind === value);
 }
 
-function isTime(value: unknown): value is string {
+export function isPlannerTime(value: unknown): value is string {
   return typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
 }
 
@@ -35,7 +35,7 @@ export function normalizePlannerFields(value: unknown): PlannerFields | undefine
   return {
     kind,
     dateRole: dateRole === 'scheduled' || dateRole === 'deadline' || dateRole === 'record' ? dateRole : undefined,
-    time: isTime(time) ? time : undefined,
+    time: isPlannerTime(time) ? time : undefined,
     sourceNoteId: typeof sourceNoteId === 'string' && sourceNoteId ? sourceNoteId : undefined,
     batchId: typeof batchId === 'string' && batchId ? batchId : undefined,
   };

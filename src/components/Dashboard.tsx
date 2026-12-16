@@ -165,7 +165,10 @@ function NearbyAgenda({ today, itemsOn, onOpenWeek }: {
 
   return (
     <section aria-labelledby="nearby-agenda-heading" className="planner-panel planner-nearby">
-      <h3 id="nearby-agenda-heading" className="mb-2 text-base font-semibold">앞뒤 3일 일정</h3>
+      <header className="planner-nearby-header">
+        <h3 id="nearby-agenda-heading">앞뒤 3일 일정</h3>
+        <span>{dateText(days[0])} – {dateText(days[6])}</span>
+      </header>
       <ul className="planner-nearby-days">
         {days.map((day) => {
           const date = parseLocalDate(day);
@@ -173,20 +176,30 @@ function NearbyAgenda({ today, itemsOn, onOpenWeek }: {
           return (
             <li key={day} data-current={day === today || undefined}>
               <button className="planner-nearby-date" aria-label={headingFormat.format(date) + ' 주간 보기'}
+                aria-current={day === today ? 'date' : undefined}
                 onClick={() => onOpenWeek(day)}>
-                <time dateTime={day}>{dateText(day)} {weekdayFormat.format(date)}</time>
-                {day === today && <span>오늘</span>}
+                <time dateTime={day}>
+                  <strong>{date.getDate()}</strong>
+                  <span>{weekdayFormat.format(date)}</span>
+                </time>
               </button>
-              {items.length > 0 ? (
-                <ul className="min-w-0 space-y-1 text-sm">
-                  {items.map((memo) => (
-                    <li key={memo.id} className="planner-nearby-item">
-                      {memo.planner?.time && <span className="text-xs tabular-nums text-[var(--text-muted)]">{memo.planner.time}</span>}
-                      <span className={'planner-memo-text min-w-0' + (memo.completed ? ' text-[var(--text-muted)] line-through' : '')}>{memo.content}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : <p className="text-sm text-[var(--text-muted)]">일정 없음</p>}
+              <div className="min-w-0">
+                {day === today && <span className="planner-nearby-today">오늘</span>}
+                {items.length > 0 ? (
+                  <ul className="planner-nearby-items">
+                    {items.map((memo) => {
+                      const role = memoDateRole(memo);
+                      const time = memo.planner?.time;
+                      return (
+                        <li key={memo.id} className="planner-nearby-item" data-role={role}>
+                          {(time || role === 'deadline') && <span className="planner-nearby-time">{time || '마감'}</span>}
+                          <span className={'planner-memo-text min-w-0' + (memo.completed ? ' text-[var(--text-muted)] line-through' : '')}>{memo.content}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : <p className="planner-nearby-empty">일정 없음</p>}
+              </div>
             </li>
           );
         })}

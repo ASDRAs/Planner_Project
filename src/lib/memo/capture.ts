@@ -15,6 +15,8 @@ export interface CaptureDraft {
   time: string;
   folder?: string;
   tags: string[];
+  recommendedTags?: string[];
+  usedRuleFallback?: boolean;
   category: Category;
   priority: Priority;
 }
@@ -25,13 +27,18 @@ const record = /회의록|기록|메모|노트|아이디어|일지|회고|느낀
 const event = /수업|강의|회의|미팅|면접|약속|행사|진료|공연|발표/;
 const inlineTag = /(^|[^\S\n])#([\p{L}\p{N}_-]+)(?=$|[\s,.!?])/gmu;
 
-export function previewCapture(raw: string, now: Date = new Date()): CaptureDraft {
+function readCaptureText(raw: string) {
   const { folder, content: originalContent } = parseFolder(raw);
   const tags = new Set<string>();
   const content = originalContent.replace(inlineTag, (_match, prefix: string, tag: string) => {
     tags.add(tag);
     return prefix;
   });
+  return { content, folder, tags };
+}
+
+export function previewCapture(raw: string, now: Date = new Date()): CaptureDraft {
+  const { content, folder, tags } = readCaptureText(raw);
   const deadline = /까지(?=$|[\s,.!?])/.test(content);
   const dateInput = content.replace(/([\d일])까지(?=$|[\s,.!?])/g, '$1');
   const parsed = parseDateExpressions(dateInput, { today: getLocalDateString(now), now });
@@ -81,16 +88,46 @@ export function previewCapture(raw: string, now: Date = new Date()): CaptureDraf
   };
 }
 
-export async function suggestCapture(raw: string, draft: CaptureDraft, now: Date = new Date()): Promise<Partial<CaptureDraft>> {
-  if (draft.kind || !draft.title.trim()) return {};
-  const fallbackKind = draft.dates.length === 0 && !draft.time ? 'note' : null;
+interface CaptureSuggestionOptions {
+  existingNoteTags?: string[];
+  inheritedTags?: string[];
+  forcedKind?: PlannerKind;
+  seedDate?: string;
+  signal?: AbortSignal;
+  now?: Date;
+}
+
+export async function suggestCapture(raw: string, draft: CaptureDraft, {
+  existingNoteTags = [], inheritedTags = [], forcedKind, seedDate, signal, now = new Date(),
+}: CaptureSuggestionOptions = {}): Promise<Partial<CaptureDraft>> {
+  const { content, tags } = readCaptureText(raw);
+  if (!content.trim()) return {};
+  const fallbackKind = draft.kind ?? (draft.dates.length === 0 && !draft.time ? 'note' : null);
   if (!isLLMClassifierConfigured()) return { kind: fallbackKind };
   try {
     const day = new Intl.DateTimeFormat('ko-KR', { weekday: 'long' }).format(now);
-    const result = await classifyWithLLM(raw, getLocalDateString(now), day, { forcedFolder: draft.folder });
-    return { kind: result.plannerKind ?? fallbackKind, tags: [...new Set([...draft.tags, ...result.tags])], category: result.category };
+    const localTime = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now);
+    const result = await classifyWithLLM(content.trim(), getLocalDateString(now), day, {
+      capture: { localTime, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, existingNoteTags, forcedKind },
+    }, signal);
+    if (!result.capture) return { kind: fallbackKind, usedRuleFallback: true };
+    const { dates, time, dateRole } = result.capture;
+    const kind = result.plannerKind ?? (dates.length === 0 && !time ? 'note' : null);
+    const savedTags = [...new Set([...inheritedTags, ...tags])];
+    const tagKeys = new Set(savedTags.map((tag) => tag.trim().toLowerCase()));
+    return {
+      kind,
+      title: kind === 'note' || !kind ? content.trim() : result.cleanContent,
+      dates: dates.length > 0 ? dates : seedDate ? [seedDate] : [],
+      dateRole: kind === 'note' ? 'record' : kind === 'task' && dateRole === 'deadline' ? 'deadline' : 'scheduled',
+      time: kind === 'note' ? '' : time,
+      tags: savedTags,
+      recommendedTags: kind === 'note' ? result.tags.filter((tag) => !tagKeys.has(tag.toLowerCase())) : [],
+      category: result.category,
+      priority: result.priority,
+    };
   } catch {
-    return { kind: fallbackKind };
+    return { kind: fallbackKind, usedRuleFallback: true };
   }
 }
 
@@ -107,7 +144,7 @@ export function captureMemos(draft: CaptureDraft, sourceNoteId?: string): Partia
     targetDate: date,
     folder: draft.folder,
     priority: draft.priority,
-    tags: draft.tags,
+    tags: kind === 'note' ? [...draft.tags, ...(draft.recommendedTags ?? [])] : draft.tags,
     planner: {
       kind,
       dateRole: date ? kind === 'note' ? 'record' : kind === 'appointment' ? 'scheduled' : draft.dateRole === 'deadline' ? 'deadline' : 'scheduled' : undefined,
