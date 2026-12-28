@@ -6,16 +6,16 @@ import { User } from '@supabase/supabase-js';
 import {
   fetchGmailStatus,
   GMAIL_STATUS_UPDATED_EVENT,
+  isTauriRuntime,
+  linkGmailInDesktopBrowser,
   notifyGmailStatusUpdated,
   setActiveGmailAccount,
 } from '@/lib/gmail/client';
-import { EMPTY_GMAIL_STATUS, type GmailStatus } from '@/lib/gmail/shared';
+import { EMPTY_GMAIL_STATUS, GMAIL_OAUTH_RESULT_EVENT, type GmailStatus } from '@/lib/gmail/shared';
 
 const GMAIL_POPUP_NAME = 'planner-gmail-auth';
 const GMAIL_POPUP_WIDTH = 520;
 const GMAIL_POPUP_HEIGHT = 720;
-
-type GmailPopupStatus = 'linked' | 'denied' | 'invalid' | 'error';
 
 function GmailControlPanel({
   gmailStatus,
@@ -136,7 +136,10 @@ export default function Auth() {
   const [isOpen, setIsOpen] = useState(false);
   const [gmailStatus, setGmailStatus] = useState<GmailStatus>(EMPTY_GMAIL_STATUS);
   const [isGmailLoading, setIsGmailLoading] = useState(false);
+  const [isGmailLinking, setIsGmailLinking] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const gmailPopup = useRef<Window | null>(null);
+  const desktopLinkPending = useRef(false);
 
   useEffect(() => {
     const initSession = async () => {
@@ -217,31 +220,30 @@ export default function Auth() {
     return () => window.removeEventListener(GMAIL_STATUS_UPDATED_EVENT, handleGmailStatusUpdated);
   }, [loadGmailStatus]);
 
-  useEffect(() => {
-    const handleGmailOAuthMessage = (event: MessageEvent) => {
-      if (event.origin !== window.location.origin) return;
-      if (typeof event.data !== 'object' || event.data === null) return;
-      if (!('type' in event.data) || event.data.type !== 'planner-gmail-oauth-result') return;
-
-      const status = event.data.status as GmailPopupStatus | undefined;
-      if (!status) return;
-
-      if (status === 'linked') {
-        void loadGmailStatus(true);
-        return;
-      }
-
-      if (status === 'denied') {
-        alert('Gmail linking was canceled.');
-        return;
-      }
-
-      alert('A Gmail linking error occurred. Please try again.');
-    };
-
-    window.addEventListener('message', handleGmailOAuthMessage);
-    return () => window.removeEventListener('message', handleGmailOAuthMessage);
+  const showGmailOAuthResult = useCallback((status: unknown) => {
+    if (status === 'linked') void loadGmailStatus(true);
+    else if (status === 'denied') alert('Gmail 연결을 취소했습니다.');
+    else alert('Gmail을 연결하지 못했습니다. 다시 시도해 주세요.');
   }, [loadGmailStatus]);
+
+  useEffect(() => {
+    const handleResult = (data: unknown) => {
+      if (!gmailPopup.current || !data || typeof data !== 'object' ||
+          !('type' in data) || data.type !== GMAIL_OAUTH_RESULT_EVENT || !('status' in data)) return;
+      gmailPopup.current = null;
+      showGmailOAuthResult(data.status);
+    };
+    const handleMessage = (event: MessageEvent) => {
+      if (event.origin === window.location.origin && event.source === gmailPopup.current) handleResult(event.data);
+    };
+    const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(GMAIL_OAUTH_RESULT_EVENT) : null;
+    if (channel) channel.onmessage = (event) => handleResult(event.data);
+    window.addEventListener('message', handleMessage);
+    return () => {
+      channel?.close();
+      window.removeEventListener('message', handleMessage);
+    };
+  }, [showGmailOAuthResult]);
 
   const openGmailPopup = useCallback(() => {
     const left = window.screenX + Math.max(0, (window.outerWidth - GMAIL_POPUP_WIDTH) / 2);
@@ -258,11 +260,13 @@ export default function Auth() {
     const popup = window.open('/api/gmail/connect?popup=1', GMAIL_POPUP_NAME, features);
 
     if (!popup) {
-      window.location.assign('/api/gmail/connect');
-      return;
+      alert('브라우저에서 팝업을 허용하고 Gmail 연결을 다시 눌러 주세요.');
+      return false;
     }
 
+    gmailPopup.current = popup;
     popup.focus();
+    return true;
   }, []);
 
   const handleAuth = async (event: React.FormEvent) => {
@@ -299,7 +303,7 @@ export default function Auth() {
     }
   };
 
-  const handleLinkGmail = useCallback(() => {
+  const handleLinkGmail = useCallback(async () => {
     if (!gmailStatus.configured) {
       alert(
         'Gmail linking is not configured yet.\n' +
@@ -308,9 +312,25 @@ export default function Auth() {
       return;
     }
 
+    if (!isTauriRuntime()) {
+      if (openGmailPopup()) setIsOpen(false);
+      return;
+    }
+    if (desktopLinkPending.current) return;
+
+    desktopLinkPending.current = true;
+    setIsGmailLinking(true);
     setIsOpen(false);
-    openGmailPopup();
-  }, [gmailStatus.configured, openGmailPopup]);
+    try {
+      showGmailOAuthResult(await linkGmailInDesktopBrowser());
+    } catch (error) {
+      if (String(error).includes('not found')) alert('플로팅 앱을 최신 버전으로 업데이트한 뒤 연결해 주세요.');
+      else alert('브라우저에서 Gmail 연결을 완료하지 못했습니다. 다시 시도해 주세요.');
+    } finally {
+      desktopLinkPending.current = false;
+      setIsGmailLinking(false);
+    }
+  }, [gmailStatus.configured, openGmailPopup, showGmailOAuthResult]);
 
   const handleSwitchGmailAccount = useCallback(async (emailAddress: string) => {
     setIsGmailLoading(true);
@@ -396,7 +416,7 @@ export default function Auth() {
 
               <GmailControlPanel
                 gmailStatus={gmailStatus}
-                isLoading={isGmailLoading}
+                isLoading={isGmailLoading || isGmailLinking}
                 onLinkAction={handleLinkGmail}
                 onRelinkAction={handleLinkGmail}
                 onSwitchAccount={(emailAddress) => void handleSwitchGmailAccount(emailAddress)}
@@ -454,7 +474,7 @@ export default function Auth() {
 
               <GmailControlPanel
                 gmailStatus={gmailStatus}
-                isLoading={isGmailLoading}
+                isLoading={isGmailLoading || isGmailLinking}
                 onLinkAction={handleLinkGmail}
                 onRelinkAction={handleLinkGmail}
                 onSwitchAccount={(emailAddress) => void handleSwitchGmailAccount(emailAddress)}

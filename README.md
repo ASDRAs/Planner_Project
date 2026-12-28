@@ -60,7 +60,9 @@ Supabase can also be configured at runtime from the app UI.
 For Gmail integration, enable the Gmail API in Google Cloud and add the callback URL to your OAuth client's authorized redirect URIs.
 For memo sync conflict resolution, run `supabase/sync-schema.sql` once in the Supabase SQL editor.
 
-For the desktop floating build, `PLANNER_REMOTE_APP_URL` can be set at build time to point the installed app at a different deployed web URL.
+For the desktop floating build, `PLANNER_REMOTE_APP_URL` can be set at build time to point the installed app at a different deployment. Use the deployment's final origin after redirects so the app keeps the same browser storage.
+Gmail links through a popup on the web and through the system browser in the Windows app. The desktop flow uses an ephemeral loopback port for the return to Planner, with the same Google redirect URI as the web flow.
+On Windows, `위치 되돌리기` is available in both the Planner toolbar and the tray menu. Use the tray menu when the floating window is outside the visible desktop.
 
 ## Scripts
 

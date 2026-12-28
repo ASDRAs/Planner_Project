@@ -12,9 +12,26 @@ type TauriWindow = Window & {
   __TAURI_INTERNALS__?: unknown;
 };
 
-function isTauriRuntime(): boolean {
+export function isTauriRuntime(): boolean {
   if (typeof window === 'undefined') return false;
   return typeof (window as TauriWindow).__TAURI_INTERNALS__ !== 'undefined';
+}
+
+export async function linkGmailInDesktopBrowser(): Promise<'linked' | 'denied' | 'error'> {
+  const toHex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const verifier = toHex(crypto.getRandomValues(new Uint8Array(32)));
+  const challenge = toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
+  const { invoke } = await import('@tauri-apps/api/core');
+  const { status, ticket } = await invoke<{ status: string; ticket?: string }>('link_gmail_in_browser', { challenge });
+  if (status === 'denied') return 'denied';
+  if (status !== 'linked' || !ticket) return 'error';
+
+  const response = await fetch('/api/gmail/desktop', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ticket, verifier }),
+  });
+  return response.ok ? 'linked' : 'error';
 }
 
 async function invokeTauriCommand(command: string, args?: Record<string, unknown>): Promise<boolean> {

@@ -3,6 +3,7 @@ import {
   buildGmailAuthorizationUrl,
   createOAuthState,
   getGmailConfig,
+  parseGmailDesktopFlow,
   setOAuthModeCookie,
   setOAuthStateCookie,
 } from '@/lib/gmail/server';
@@ -18,10 +19,16 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  const params = request.nextUrl.searchParams;
+  const desktop = parseGmailDesktopFlow(params.get('desktopPort'), params.get('desktopChallenge'));
+  if ((params.has('desktopPort') || params.has('desktopChallenge')) && !desktop) {
+    return NextResponse.json({ error: 'Invalid desktop link request.' }, { status: 400 });
+  }
+
   const state = createOAuthState();
   const response = NextResponse.redirect(buildGmailAuthorizationUrl(config, state));
-  const popupMode = request.nextUrl.searchParams.get('popup') === '1' ? 'popup' : 'redirect';
-  setOAuthModeCookie(response, request, popupMode);
+  const mode = desktop ?? (params.get('popup') === '1' ? 'popup' : 'redirect');
+  setOAuthModeCookie(response, request, mode);
   setOAuthStateCookie(response, request, state);
   return response;
 }

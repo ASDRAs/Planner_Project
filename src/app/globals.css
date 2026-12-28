@@ -115,6 +115,8 @@ button:disabled { opacity: .5; }
   border-bottom: 1px solid var(--border-subtle);
 }
 
+body:has(.planner-floating-reset) > #planner-floating-reset-button { display: none !important; }
+
 .planner-content {
   width: 100%;
   max-width: 85rem;

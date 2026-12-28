@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   clearOAuthModeCookie,
   clearOAuthStateCookie,
+  createDesktopGrantTicket,
   exchangeAuthorizationCode,
   fetchGmailProfile,
   readOAuthMode,
@@ -11,7 +12,9 @@ import {
   readGrantCollection,
   validateOAuthState,
   writeGrantCookie,
+  type GmailOAuthMode,
 } from '@/lib/gmail/server';
+import { GMAIL_OAUTH_RESULT_EVENT } from '@/lib/gmail/shared';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,17 +35,19 @@ function buildPopupResponse(request: NextRequest, status: string): NextResponse 
   <body>
     <script>
       (function () {
+        const result = { type: '${GMAIL_OAUTH_RESULT_EVENT}', status: ${JSON.stringify(status)} };
         try {
-          if (window.opener && !window.opener.closed) {
-            window.opener.postMessage(
-              { type: 'planner-gmail-oauth-result', status: ${JSON.stringify(status)} },
-              ${JSON.stringify(origin)}
-            );
+          if (typeof BroadcastChannel === 'function') {
+            const channel = new BroadcastChannel(result.type);
+            channel.postMessage(result);
+            channel.close();
+          } else if (window.opener && !window.opener.closed) {
+            window.opener.postMessage(result, ${JSON.stringify(origin)});
           }
         } finally {
           window.close();
           setTimeout(function () {
-            document.body.textContent = 'You can close this window.';
+            document.body.textContent = '플래너로 돌아가 이 창을 닫아도 됩니다.';
           }, 150);
         }
       })();
@@ -58,10 +63,15 @@ function buildPopupResponse(request: NextRequest, status: string): NextResponse 
   });
 }
 
-function createCompletionResponse(request: NextRequest, status: string): NextResponse {
-  return readOAuthMode(request) === 'popup'
-    ? buildPopupResponse(request, status)
-    : redirectHome(request, status);
+function createCompletionResponse(request: NextRequest, mode: GmailOAuthMode, status: string, ticket?: string): NextResponse {
+  if (typeof mode === 'object') {
+    const local = new URL(`http://127.0.0.1:${mode.port}/gmail/complete`);
+    local.searchParams.set('challenge', mode.challenge);
+    local.searchParams.set('status', status);
+    if (ticket) local.searchParams.set('ticket', ticket);
+    return NextResponse.redirect(local, { headers: { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
+  }
+  return mode === 'popup' ? buildPopupResponse(request, status) : redirectHome(request, status);
 }
 
 export async function GET(request: NextRequest) {
@@ -77,19 +87,20 @@ export async function GET(request: NextRequest) {
   const state = request.nextUrl.searchParams.get('state') ?? undefined;
   const error = request.nextUrl.searchParams.get('error');
   const expectedState = request.cookies.get(GMAIL_OAUTH_STATE_COOKIE)?.value;
-
-  if (error) {
-    const response = createCompletionResponse(request, 'denied');
+  const mode = readOAuthMode(request);
+  const finish = (status: string, ticket?: string) => {
+    const response = createCompletionResponse(request, mode, status, ticket);
     clearOAuthModeCookie(response, request);
     clearOAuthStateCookie(response, request);
     return response;
+  };
+
+  if (error) {
+    return finish('denied');
   }
 
   if (!validateOAuthState(expectedState, state) || !code) {
-    const response = createCompletionResponse(request, 'invalid');
-    clearOAuthModeCookie(response, request);
-    clearOAuthStateCookie(response, request);
-    return response;
+    return finish('invalid');
   }
 
   try {
@@ -103,22 +114,16 @@ export async function GET(request: NextRequest) {
       throw new Error('Unable to resolve Gmail address');
     }
 
-    const mergedCollection = mergeGrantIntoCollection(
-      readGrantCollection(request, config.cookieSecret),
-      {
-        emailAddress: profile.emailAddress,
-        refreshToken: tokens.refresh_token,
-      }
-    );
-    const response = createCompletionResponse(request, 'linked');
+    const grant = { emailAddress: profile.emailAddress, refreshToken: tokens.refresh_token };
+    if (typeof mode === 'object') {
+      return finish('linked', createDesktopGrantTicket(grant, mode.challenge, config.cookieSecret));
+    }
+
+    const mergedCollection = mergeGrantIntoCollection(readGrantCollection(request, config.cookieSecret), grant);
+    const response = finish('linked');
     writeGrantCookie(response, request, config, mergedCollection);
-    clearOAuthModeCookie(response, request);
-    clearOAuthStateCookie(response, request);
     return response;
   } catch {
-    const response = createCompletionResponse(request, 'error');
-    clearOAuthModeCookie(response, request);
-    clearOAuthStateCookie(response, request);
-    return response;
+    return finish('error');
   }
 }

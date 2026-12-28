@@ -1,3 +1,5 @@
+export const GMAIL_OAUTH_RESULT_EVENT = 'planner-gmail-oauth-result';
+
 export interface GmailAccountStatus {
   emailAddress: string;
   unreadCount: number;
