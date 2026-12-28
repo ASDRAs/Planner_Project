@@ -1,5 +1,7 @@
 use tauri::Manager;
 
+mod gmail_oauth;
+
 #[cfg(desktop)]
 use tauri::{
     menu::{Menu, MenuItem},
@@ -15,7 +17,7 @@ struct DesktopRect {
     height: i32,
 }
 
-const DEFAULT_REMOTE_APP_URL: &str = "https://planner-project-eight.vercel.app";
+const DEFAULT_REMOTE_APP_URL: &str = "https://neon-genesis-archive.vercel.app";
 const EXTERNAL_OPEN_BRIDGE_SCRIPT: &str = r#"
 (() => {
   if (window.__plannerExternalOpenPatched) {
@@ -56,124 +58,6 @@ const EXTERNAL_OPEN_BRIDGE_SCRIPT: &str = r#"
 })();
 "#;
 
-const FLOATING_RESET_BUTTON_SCRIPT: &str = r#"
-(() => {
-  if (window.__plannerFloatingResetButtonInstalled) {
-    return;
-  }
-  window.__plannerFloatingResetButtonInstalled = true;
-
-  const install = () => {
-    const invoke = window.__TAURI_INTERNALS__?.invoke;
-    if (typeof invoke !== 'function') {
-      window.requestAnimationFrame(install);
-      return;
-    }
-
-    if (!document.body) {
-      window.requestAnimationFrame(install);
-      return;
-    }
-
-    if (document.getElementById('planner-floating-reset-button')) {
-      return;
-    }
-
-    const button = document.createElement('button');
-    button.id = 'planner-floating-reset-button';
-    button.type = 'button';
-    button.title = 'Reset floating position';
-    button.setAttribute('aria-label', 'Reset floating window position');
-    button.innerHTML = `
-      <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M3 9V3h6"></path>
-        <path d="M21 15v6h-6"></path>
-        <path d="M3 3l7 7"></path>
-        <path d="M21 21l-7-7"></path>
-      </svg>
-    `;
-
-    Object.assign(button.style, {
-      alignItems: 'center',
-      backdropFilter: 'blur(14px)',
-      background: 'rgba(13, 11, 20, 0.88)',
-      border: '1px solid rgba(167, 139, 250, 0.34)',
-      borderRadius: '9999px',
-      boxShadow: '0 8px 24px rgba(0, 0, 0, 0.24)',
-      color: '#d8d3ff',
-      cursor: 'pointer',
-      display: 'flex',
-      height: '32px',
-      justifyContent: 'center',
-      padding: '0',
-      position: 'fixed',
-      right: '8px',
-      top: '8px',
-      transition: 'border-color 140ms ease, color 140ms ease, opacity 140ms ease, transform 140ms ease',
-      width: '32px',
-      zIndex: '2147483647',
-    });
-
-    let stateTimer = 0;
-    const setState = (state) => {
-      window.clearTimeout(stateTimer);
-      button.disabled = state === 'pending';
-      button.style.cursor = state === 'pending' ? 'wait' : 'pointer';
-      button.style.opacity = state === 'pending' ? '0.7' : '1';
-      button.style.transform = state === 'pending' ? 'scale(0.96)' : 'scale(1)';
-
-      if (state === 'done') {
-        button.style.borderColor = '#7bf1a8';
-        button.style.color = '#7bf1a8';
-      } else if (state === 'error') {
-        button.style.borderColor = '#fb7185';
-        button.style.color = '#fb7185';
-      } else {
-        button.style.borderColor = 'rgba(167, 139, 250, 0.34)';
-        button.style.color = '#d8d3ff';
-      }
-
-      if (state === 'done' || state === 'error') {
-        stateTimer = window.setTimeout(() => setState('idle'), 1400);
-      }
-    };
-
-    button.addEventListener('mouseenter', () => {
-      if (!button.disabled) {
-        button.style.borderColor = 'rgba(167, 139, 250, 0.72)';
-        button.style.transform = 'scale(1.05)';
-      }
-    });
-    button.addEventListener('mouseleave', () => {
-      if (!button.disabled) {
-        setState('idle');
-      }
-    });
-    button.addEventListener('click', async (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-
-      if (button.disabled) {
-        return;
-      }
-
-      setState('pending');
-      try {
-        await invoke('reset_floating_window_position');
-        setState('done');
-      } catch (error) {
-        console.error('[FloatingWindow] Position reset failed:', error);
-        setState('error');
-      }
-    });
-
-    document.body.append(button);
-  };
-
-  install();
-})();
-"#;
-
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     let parsed = tauri::Url::parse(&url).map_err(|error| format!("invalid url: {error}"))?;
@@ -205,7 +89,11 @@ fn reset_floating_window_position(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn show_desktop_notification(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
+fn show_desktop_notification(
+    app: tauri::AppHandle,
+    title: String,
+    body: String,
+) -> Result<(), String> {
     use tauri_plugin_notification::NotificationExt;
 
     app.notification()
@@ -216,10 +104,12 @@ fn show_desktop_notification(app: tauri::AppHandle, title: String, body: String)
         .map_err(|error| format!("failed to show notification: {error}"))
 }
 
-fn navigate_main_window_to_remote(window: &tauri::WebviewWindow) {
-    let remote_app_url = option_env!("PLANNER_REMOTE_APP_URL").unwrap_or(DEFAULT_REMOTE_APP_URL);
+fn remote_app_url() -> &'static str {
+    option_env!("PLANNER_REMOTE_APP_URL").unwrap_or(DEFAULT_REMOTE_APP_URL)
+}
 
-    match tauri::Url::parse(remote_app_url) {
+fn navigate_main_window_to_remote(window: &tauri::WebviewWindow) {
+    match tauri::Url::parse(remote_app_url()) {
         Ok(url) => {
             if let Err(error) = window.navigate(url) {
                 eprintln!("remote navigation failed: {error}");
@@ -234,12 +124,6 @@ fn navigate_main_window_to_remote(window: &tauri::WebviewWindow) {
 fn install_external_open_bridge<R: tauri::Runtime>(webview: &tauri::Webview<R>) {
     if let Err(error) = webview.eval(EXTERNAL_OPEN_BRIDGE_SCRIPT) {
         eprintln!("external open bridge injection failed: {error}");
-    }
-}
-
-fn install_floating_reset_button<R: tauri::Runtime>(webview: &tauri::Webview<R>) {
-    if let Err(error) = webview.eval(FLOATING_RESET_BUTTON_SCRIPT) {
-        eprintln!("floating reset button injection failed: {error}");
     }
 }
 
@@ -492,9 +376,21 @@ fn focus_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 }
 
 #[cfg(desktop)]
-fn setup_tray_icon<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
+fn setup_tray_icon(app: &tauri::App) -> tauri::Result<()> {
     let open_item = MenuItem::with_id(app, "tray_open", "열기", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "tray_quit", "종료", true, None::<&str>)?;
+    #[cfg(target_os = "windows")]
+    let tray_menu = {
+        let reset_item = MenuItem::with_id(
+            app,
+            "tray_reset_position",
+            "위치 되돌리기",
+            true,
+            None::<&str>,
+        )?;
+        Menu::with_items(app, &[&open_item, &reset_item, &quit_item])?
+    };
+    #[cfg(not(target_os = "windows"))]
     let tray_menu = Menu::with_items(app, &[&open_item, &quit_item])?;
 
     let mut tray_builder = TrayIconBuilder::with_id("main")
@@ -503,6 +399,12 @@ fn setup_tray_icon<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<()> 
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "tray_open" => focus_main_window(app),
+            #[cfg(target_os = "windows")]
+            "tray_reset_position" => {
+                if let Err(error) = reset_floating_window_position(app.clone()) {
+                    eprintln!("floating position recovery failed: {error}");
+                }
+            }
             "tray_quit" => app.exit(0),
             _ => {}
         })
@@ -532,13 +434,13 @@ pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             open_external_url,
+            gmail_oauth::link_gmail_in_browser,
             reset_floating_window_position,
             show_desktop_notification
         ])
         .plugin(tauri_plugin_notification::init())
         .on_page_load(|window, _payload| {
             install_external_open_bridge(window);
-            install_floating_reset_button(window);
         })
         .setup(|app| {
             #[cfg(desktop)]

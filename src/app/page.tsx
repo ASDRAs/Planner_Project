@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { User } from '@supabase/supabase-js';
 import MemoInput, { type CaptureSeed } from '@/components/MemoInput';
 import Dashboard from '@/components/Dashboard';
@@ -9,6 +9,7 @@ import DataSync from '@/components/DataSync';
 import Auth from '@/components/Auth';
 import ConfirmModal from '@/components/ConfirmModal';
 import { getLocalDateString } from '@/lib/dateUtils';
+import { isTauriRuntime } from '@/lib/gmail/client';
 import { captureTagCandidates } from '@/lib/memo/classify/llm';
 import { memoKind } from '@/lib/memo/planner';
 import { fetchMemos, getLocalMemos, deleteMemo, updateMemo, type Memo } from '@/lib/storage';
@@ -21,6 +22,8 @@ const views = [
   ['notes', '노트', 'M6 3h9l4 4v14H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm8 0v5h5M8 12h7m-7 4h7'],
 ] as const;
 type View = (typeof views)[number][0];
+const subscribeToRuntime = () => () => {};
+const isServerFloating = () => false;
 
 function CaptureDialog({ seed, userId, existingNoteTags, onClose, onSave }: {
   seed: CaptureSeed;
@@ -46,6 +49,7 @@ function CaptureDialog({ seed, userId, existingNoteTags, onClose, onSave }: {
 }
 
 export default function Home() {
+  const isFloating = useSyncExternalStore(subscribeToRuntime, isTauriRuntime, isServerFloating);
   const [view, setView] = useState<View>('today');
   const [today, setToday] = useState(getLocalDateString);
   const [reference, setReference] = useState(getLocalDateString);
@@ -57,6 +61,7 @@ export default function Home() {
   const [focusedNoteId, setFocusedNoteId] = useState<string>();
   const [deleteTargetId, setDeleteTargetId] = useState<string>();
   const [notice, setNotice] = useState('');
+  const [isResettingPosition, setIsResettingPosition] = useState(false);
   const refreshId = useRef(0);
   const invalidateRefresh = useCallback(() => { ++refreshId.current; }, []);
 
@@ -157,6 +162,19 @@ export default function Home() {
     refresh();
   };
 
+  const resetFloatingPosition = async () => {
+    setIsResettingPosition(true);
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('reset_floating_window_position');
+      setNotice('플로팅 위치를 되돌렸습니다.');
+    } catch {
+      setNotice('플로팅 위치를 되돌리지 못했습니다.');
+    } finally {
+      setIsResettingPosition(false);
+    }
+  };
+
   return (
     <div className="planner-shell">
       <aside className="planner-sidebar">
@@ -182,6 +200,10 @@ export default function Home() {
             <span aria-live="polite" className="text-xs text-[var(--text-muted)]">{isSyncing || isBackgroundSyncing ? '동기화 중' : notice}</span>
           </div>
           <div className="flex min-w-0 items-center gap-2">
+            {isFloating && (
+              <button type="button" className="planner-button planner-floating-reset shrink-0"
+                disabled={isResettingPosition} onClick={() => void resetFloatingPosition()}>위치 되돌리기</button>
+            )}
             <button className={'planner-button shrink-0' + (view === 'today' ? '' : ' planner-primary')} onClick={() => {
               if (view === 'today') document.querySelector<HTMLTextAreaElement>('#today-capture textarea')?.focus();
               else setCapture({});

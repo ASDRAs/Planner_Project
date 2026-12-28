@@ -27,6 +27,20 @@ export interface GmailGrantRecord {
   refreshToken: string;
 }
 
+export interface GmailDesktopFlow {
+  port: number;
+  challenge: string;
+}
+
+export type GmailOAuthMode = 'popup' | 'redirect' | GmailDesktopFlow;
+const DESKTOP_TICKET_LIFETIME_MS = 90_000;
+
+export function parseGmailDesktopFlow(port: string | null, challenge: string | null): GmailDesktopFlow | null {
+  if (!port || !/^\d{4,5}$/.test(port) || !challenge || !/^[a-f0-9]{64}$/.test(challenge)) return null;
+  const portNumber = Number(port);
+  return portNumber >= 1024 && portNumber <= 65535 ? { port: portNumber, challenge } : null;
+}
+
 export interface GmailGrantCollection {
   activeEmailAddress?: string;
   grants: GmailGrantRecord[];
@@ -175,6 +189,22 @@ export function encryptGrantPayload(payload: GmailGrantRecord, secret: string): 
 
 export function decryptGrantPayload(value: string, secret: string): GmailGrantRecord | null {
   return normalizeGrantRecord(decryptPayload(value, secret));
+}
+
+export function createDesktopGrantTicket(grant: GmailGrantRecord, challenge: string, secret: string): string {
+  return encryptPayload({ grant, challenge, expiresAt: Date.now() + DESKTOP_TICKET_LIFETIME_MS }, secret);
+}
+
+export function readDesktopGrantTicket(ticket: unknown, verifier: unknown, secret: string): GmailGrantRecord | null {
+  if (typeof ticket !== 'string' || !/^[A-Za-z0-9_-]{1,4096}$/.test(ticket) ||
+      typeof verifier !== 'string' || !/^[a-f0-9]{64}$/.test(verifier)) return null;
+  const payload = decryptPayload(ticket, secret);
+  if (!payload || typeof payload !== 'object') return null;
+  const { grant, challenge, expiresAt } = payload as Record<string, unknown>;
+  const expected = createHash('sha256').update(verifier).digest('hex');
+  if (typeof expiresAt !== 'number' || expiresAt <= Date.now() ||
+      typeof challenge !== 'string' || !isMatchingState(expected, challenge)) return null;
+  return normalizeGrantRecord(grant);
 }
 
 export function encryptGrantCollectionPayload(
@@ -439,17 +469,20 @@ export function clearOAuthStateCookie(response: NextResponse, request: NextReque
 export function setOAuthModeCookie(
   response: NextResponse,
   request: NextRequest,
-  mode: 'popup' | 'redirect'
+  mode: GmailOAuthMode
 ): void {
   response.cookies.set(
     GMAIL_OAUTH_MODE_COOKIE,
-    mode,
+    typeof mode === 'string' ? mode : `desktop:${mode.port}:${mode.challenge}`,
     getBaseCookieOptions(request, GMAIL_STATE_MAX_AGE_SECONDS)
   );
 }
 
-export function readOAuthMode(request: NextRequest): 'popup' | 'redirect' {
-  return request.cookies.get(GMAIL_OAUTH_MODE_COOKIE)?.value === 'popup' ? 'popup' : 'redirect';
+export function readOAuthMode(request: NextRequest): GmailOAuthMode {
+  const value = request.cookies.get(GMAIL_OAUTH_MODE_COOKIE)?.value;
+  if (value === 'popup') return value;
+  const [prefix, port, challenge] = value?.split(':') ?? [];
+  return (prefix === 'desktop' && parseGmailDesktopFlow(port ?? null, challenge ?? null)) || 'redirect';
 }
 
 export function clearOAuthModeCookie(response: NextResponse, request: NextRequest): void {
