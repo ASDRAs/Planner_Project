@@ -3,9 +3,11 @@ import { LOCAL_DELETED_MEMO_STORAGE_KEY, LOCAL_MEMO_STORAGE_KEY } from './consta
 import type { Memo } from './storage';
 
 const {
+  deleteAbortMock,
   deleteEqMock,
   fromMock,
   remoteMemos,
+  rpcMock,
   selectOrderMock,
   upsertMock,
 } = vi.hoisted(() => {
@@ -17,7 +19,9 @@ const {
   }));
   const selectEqMock = vi.fn().mockReturnValue({ order: selectOrderMock });
   const selectMock = vi.fn().mockReturnValue({ eq: selectEqMock });
-  const deleteEqMock = vi.fn().mockResolvedValue({ error: null });
+  const rpcMock = vi.fn();
+  const deleteAbortMock = vi.fn().mockResolvedValue({ error: null });
+  const deleteEqMock = vi.fn().mockReturnValue({ abortSignal: deleteAbortMock });
   const deleteInMock = vi.fn().mockReturnValue({ eq: deleteEqMock });
   const deleteMock = vi.fn().mockReturnValue({ in: deleteInMock });
   const fromMock = vi.fn().mockImplementation(() => ({
@@ -27,11 +31,13 @@ const {
   }));
 
   return {
+    deleteAbortMock,
     deleteEqMock,
     deleteInMock,
     deleteMock,
     fromMock,
     remoteMemos,
+    rpcMock,
     selectEqMock,
     selectMock,
     selectOrderMock,
@@ -42,6 +48,7 @@ const {
 vi.mock('./supabase', () => ({
   supabase: {
     from: fromMock,
+    rpc: rpcMock,
   },
 }));
 
@@ -69,7 +76,10 @@ describe('storage server sync calls', () => {
     vi.clearAllMocks();
     remoteMemos.value = [];
     upsertMock.mockResolvedValue({ error: null });
-    deleteEqMock.mockResolvedValue({ error: null });
+    rpcMock.mockReturnValue({
+      abortSignal: vi.fn().mockResolvedValue({ data: { status: 'conflict', rows: [] }, error: null }),
+    });
+    deleteAbortMock.mockResolvedValue({ error: null });
     selectOrderMock.mockImplementation(() => Promise.resolve({
       data: remoteMemos.value,
       error: null,
@@ -129,24 +139,80 @@ describe('storage server sync calls', () => {
     expect(new Set(memos.map(({ id }) => id)).size).toBe(3);
   });
 
-  it('restores a converted inbox item and syncs only the batch even with a stale remote copy', async () => {
+  it('restores a converted inbox item and only removes batch items after cloud confirmation', async () => {
     const unchanged = await saveMemo({ content: '수업' }, 'user-1');
     const original = await saveMemo({ content: '월화 수업', planner: { kind: 'inbox' } }, 'user-1');
+    const originalRow = upsertMock.mock.lastCall?.[0][0];
     const batch = await saveMemoBatch([
       { content: '수업', category: 'TODO', targetDate: '2026-12-21' },
       { content: '수업', category: 'TODO', targetDate: '2026-12-22' },
     ], 'user-1', original.id);
-    remoteMemos.value = [unchanged, ...batch.saved];
-    upsertMock.mockResolvedValueOnce({ error: new Error('offline') });
+    const undoVersion = Math.max(...batch.saved.map((memo) => memo.updatedAt!)) + 1;
+    const secondRow = upsertMock.mock.lastCall?.[0][1];
+    rpcMock.mockReturnValueOnce({
+      abortSignal: vi.fn().mockResolvedValue({
+        data: {
+          status: 'undone',
+          rows: [
+            { ...originalRow, updatedAt: undoVersion },
+            { ...secondRow, updatedAt: undoVersion, deletedAt: undoVersion },
+          ],
+        },
+        error: null,
+      }),
+    });
+    upsertMock.mockClear();
     expect(await undoMemoBatch(batch, 'user-1')).toBe(true);
     expect(getLocalMemos()).toMatchObject([
       { id: unchanged.id }, { id: original.id, content: original.content, planner: { kind: 'inbox' } },
     ]);
-    expect(await syncMemos('user-1')).toMatchObject({ ok: true, pushed: 2 });
-    expect(upsertMock.mock.lastCall?.[0]).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: original.id, deletedAt: null }),
-      expect.objectContaining({ id: batch.saved[1].id, deletedAt: expect.any(Number) }),
-    ]));
+    expect(rpcMock).toHaveBeenCalledExactlyOnceWith('undo_memo_batch', {
+      expected_rows: batch.saved.map(({ id, content, updatedAt }) =>
+        expect.objectContaining({ id, content, updatedAt, deletedAt: null, userId: 'user-1' })),
+      original_inbox: expect.objectContaining({ id: original.id, content: original.content }),
+    });
+    expect(upsertMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the whole batch and adopts a remote edit even when the other device has an older clock', async () => {
+    const batch = await saveMemoBatch([{ content: '수업' }, { content: '스터디' }], 'user-1');
+    const [first, second] = upsertMock.mock.lastCall?.[0];
+    remoteMemos.value = [{ ...first, content: '다른 기기에서 수정한 수업', updatedAt: first.updatedAt - 10_000 }, second];
+    rpcMock.mockReturnValueOnce({
+      abortSignal: vi.fn().mockResolvedValue({ data: { status: 'conflict', rows: remoteMemos.value }, error: null }),
+    });
+    upsertMock.mockClear();
+    expect(await undoMemoBatch(batch, 'user-1')).toBe(false);
+    expect(rpcMock).toHaveBeenCalledTimes(1);
+    expect(getLocalMemos()).toMatchObject([
+      { id: first.id, content: '다른 기기에서 수정한 수업', syncStatus: 'synced' },
+      { id: second.id, content: '스터디', syncStatus: 'synced' },
+    ]);
+    await expect(syncMemos('user-1')).resolves.toMatchObject({ ok: true, pushed: 0 });
+    expect(upsertMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps saved items when undo cannot reach the cloud and queues no tombstones', async () => {
+    const batch = await saveMemoBatch([{ content: '수업' }], 'user-1');
+    upsertMock.mockClear();
+    rpcMock.mockReturnValueOnce({
+      abortSignal: vi.fn().mockResolvedValue({ data: null, error: new Error('offline') }),
+    });
+    await expect(undoMemoBatch(batch, 'user-1')).rejects.toThrow('offline');
+    expect(getLocalMemos()).toMatchObject([{ id: batch.saved[0].id, syncStatus: 'synced' }]);
+    expect(upsertMock).not.toHaveBeenCalled();
+  });
+
+  it('defers undo for an unconfirmed conversion without replacing any of its pending entries', async () => {
+    const original = await saveMemo({ content: '월화 수업', planner: { kind: 'inbox' } }, 'user-1');
+    upsertMock.mockResolvedValueOnce({ error: new Error('offline') });
+    const batch = await saveMemoBatch([{ content: '수업' }, { content: '수업' }], 'user-1', original.id);
+    upsertMock.mockClear();
+
+    expect(await undoMemoBatch(batch, 'user-1')).toBe(false);
+    expect(rpcMock).not.toHaveBeenCalled();
+    expect(upsertMock).not.toHaveBeenCalled();
+    expect(getLocalMemos()).toMatchObject(batch.saved.map(({ id, content }) => ({ id, content, syncStatus: 'pending' })));
   });
 
   it('leaves the entire batch intact when an item was modified after saving', async () => {
@@ -158,18 +224,51 @@ describe('storage server sync calls', () => {
 
   it('sends the undo after an in-flight sync finishes its older write', async () => {
     const batch = await saveMemoBatch([{ content: '수업' }], 'user-1');
+    const savedRow = upsertMock.mock.lastCall?.[0][0];
     upsertMock.mockClear();
     let finishSync!: (result: { error: null }) => void;
     upsertMock.mockImplementationOnce(() => new Promise((resolve) => { finishSync = resolve; }));
     const sync = syncMemos('user-1');
     await vi.waitFor(() => expect(upsertMock).toHaveBeenCalledTimes(1));
+    const undoVersion = batch.saved[0].updatedAt! + 1;
+    rpcMock.mockReturnValueOnce({
+      abortSignal: vi.fn().mockResolvedValue({
+        data: { status: 'undone', rows: [{ ...savedRow, updatedAt: undoVersion, deletedAt: undoVersion }] },
+        error: null,
+      }),
+    });
     const undo = undoMemoBatch(batch, 'user-1');
-    expect(getLocalMemos()).toHaveLength(0);
-    expect(upsertMock).toHaveBeenCalledTimes(1);
+    const memoCountWhileWaiting = getLocalMemos().length;
+    const rpcCallsWhileWaiting = rpcMock.mock.calls.length;
     finishSync({ error: null });
     await sync;
+    expect(memoCountWhileWaiting).toBe(1);
+    expect(rpcCallsWhileWaiting).toBe(0);
     expect(await undo).toBe(true);
-    expect(upsertMock.mock.lastCall?.[0][0]).toMatchObject({ id: batch.saved[0].id, deletedAt: expect.any(Number) });
+    expect(rpcMock).toHaveBeenCalledTimes(1);
+    expect(upsertMock).toHaveBeenCalledTimes(1);
+    expect(getLocalMemos()).toHaveLength(0);
+  });
+
+  it('does not let a new sync read the cloud between sending undo and applying its reply', async () => {
+    const batch = await saveMemoBatch([{ content: '수업' }], 'user-1');
+    const savedRow = upsertMock.mock.lastCall?.[0][0];
+    const undoVersion = batch.saved[0].updatedAt! + 1;
+    let finishUndo!: (result: { data: object; error: null }) => void;
+    rpcMock.mockReturnValueOnce({
+      abortSignal: vi.fn().mockImplementation(() => new Promise((resolve) => { finishUndo = resolve; })),
+    });
+    const undo = undoMemoBatch(batch, 'user-1');
+    await vi.waitFor(() => expect(rpcMock).toHaveBeenCalledTimes(1));
+    const sync = syncMemos('user-1');
+    const selectsBeforeUndo = selectOrderMock.mock.calls.length;
+    expect(getLocalMemos()).toHaveLength(1);
+    remoteMemos.value = [{ ...savedRow, updatedAt: undoVersion, deletedAt: undoVersion }];
+    finishUndo({ data: { status: 'undone', rows: remoteMemos.value }, error: null });
+    expect(await undo).toBe(true);
+    expect(await sync).toMatchObject({ ok: true, pushed: 0 });
+    expect(selectsBeforeUndo).toBe(0);
+    expect(upsertMock).toHaveBeenCalledTimes(1);
     expect(getLocalMemos()).toHaveLength(0);
   });
 
@@ -209,6 +308,23 @@ describe('storage server sync calls', () => {
     expect(await importMemosFromJson(backup, 'user-1')).toBe(true);
     expect(upsertMock).not.toHaveBeenCalled();
     expect(getLocalMemos()).toMatchObject([{ id: 'memo-1', content: '클라우드 기존 내용' }]);
+  });
+
+  it('uploads the imported entries in a fresh pass after an older in-flight sync', async () => {
+    const before = await saveMemo({ content: '기존 메모' });
+    let finishFirstPush!: (result: { error: null }) => void;
+    upsertMock.mockImplementationOnce(() => new Promise((resolve) => { finishFirstPush = resolve; }));
+    const oldSync = syncMemos('user-1');
+    await vi.waitFor(() => expect(upsertMock).toHaveBeenCalledTimes(1));
+    const imported = createMemo({ content: '가져온 메모', id: 'imported' });
+    const importing = importMemosFromJson(JSON.stringify([imported]), 'user-1');
+    expect(upsertMock).toHaveBeenCalledTimes(1);
+    remoteMemos.value = [{ ...before, userId: 'user-1' }];
+    finishFirstPush({ error: null });
+    await oldSync;
+    await expect(importing).resolves.toBe(true);
+    expect(upsertMock).toHaveBeenCalledTimes(2);
+    expect(upsertMock.mock.lastCall?.[0]).toEqual([expect.objectContaining({ id: 'imported' })]);
   });
 
   it('soft-deletes memos by upserting a deletedAt tombstone with userId', async () => {
@@ -369,5 +485,22 @@ describe('storage server sync calls', () => {
     expect(upsertMock).not.toHaveBeenCalled();
     expect(getLocalMemos()).toHaveLength(0);
     expect(localStorage.getItem(LOCAL_DELETED_MEMO_STORAGE_KEY)).toBe('[]');
+  });
+
+  it('bounds legacy delete requests and retains their IDs for the next sync', async () => {
+    vi.useFakeTimers();
+    try {
+      localStorage.setItem(LOCAL_DELETED_MEMO_STORAGE_KEY, JSON.stringify(['memo-1']));
+      deleteAbortMock.mockImplementationOnce(() => new Promise(() => {}));
+      const stalledSync = syncMemos('user-1', 100);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(await stalledSync).toMatchObject({ ok: false });
+      expect(deleteAbortMock.mock.calls[0][0].aborted).toBe(true);
+      expect(localStorage.getItem(LOCAL_DELETED_MEMO_STORAGE_KEY)).toBe('["memo-1"]');
+      expect(await syncMemos('user-1')).toMatchObject({ ok: true });
+      expect(localStorage.getItem(LOCAL_DELETED_MEMO_STORAGE_KEY)).toBe('[]');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
