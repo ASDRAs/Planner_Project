@@ -128,7 +128,11 @@ body:has(.planner-floating-reset) > #planner-floating-reset-button { display: no
   pointer-events: none;
 }
 
-.planner-notice p {
+.planner-notice-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem .85rem;
   padding: .65rem 1rem;
   border: 1px solid var(--border-subtle);
   border-radius: .7rem;
@@ -139,6 +143,8 @@ body:has(.planner-floating-reset) > #planner-floating-reset-button { display: no
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+
+.planner-notice-card button { pointer-events: auto; }
 
 .planner-content {
   width: 100%;
@@ -310,6 +316,22 @@ body:has(.planner-floating-reset) > #planner-floating-reset-button { display: no
 }
 
 .planner-capture-title label { cursor: text; }
+
+.planner-capture-summary {
+  display: grid;
+  gap: .55rem;
+  padding: .65rem .75rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: .7rem;
+  background: var(--bg-card);
+}
+
+.planner-week-search-results {
+  display: grid;
+  gap: .4rem;
+  max-height: 16rem;
+  overflow-y: auto;
+}
 
 .planner-day { min-height: 4.5rem; }
 .planner-day header { margin-bottom: .75rem; }

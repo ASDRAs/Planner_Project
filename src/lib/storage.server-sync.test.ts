@@ -45,7 +45,7 @@ vi.mock('./supabase', () => ({
   },
 }));
 
-import { deleteMemo, getLocalMemos, importMemosFromJson, mergeMemos, saveMemo, saveMemos, syncMemos, updateMemo } from './storage';
+import { deleteMemo, getLocalMemos, importMemosFromJson, mergeMemos, saveMemo, saveMemoBatch, saveMemos, syncMemos, undoMemoBatch, updateMemo } from './storage';
 
 function createMemo(overrides: Partial<Memo>): Memo {
   return {
@@ -127,6 +127,50 @@ describe('storage server sync calls', () => {
     ));
     expect(getLocalMemos()).toMatchObject(dates.map((targetDate) => ({ targetDate, syncStatus: 'pending' })));
     expect(new Set(memos.map(({ id }) => id)).size).toBe(3);
+  });
+
+  it('restores a converted inbox item and syncs only the batch even with a stale remote copy', async () => {
+    const unchanged = await saveMemo({ content: '수업' }, 'user-1');
+    const original = await saveMemo({ content: '월화 수업', planner: { kind: 'inbox' } }, 'user-1');
+    const batch = await saveMemoBatch([
+      { content: '수업', category: 'TODO', targetDate: '2026-12-21' },
+      { content: '수업', category: 'TODO', targetDate: '2026-12-22' },
+    ], 'user-1', original.id);
+    remoteMemos.value = [unchanged, ...batch.saved];
+    upsertMock.mockResolvedValueOnce({ error: new Error('offline') });
+    expect(await undoMemoBatch(batch, 'user-1')).toBe(true);
+    expect(getLocalMemos()).toMatchObject([
+      { id: unchanged.id }, { id: original.id, content: original.content, planner: { kind: 'inbox' } },
+    ]);
+    expect(await syncMemos('user-1')).toMatchObject({ ok: true, pushed: 2 });
+    expect(upsertMock.mock.lastCall?.[0]).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: original.id, deletedAt: null }),
+      expect.objectContaining({ id: batch.saved[1].id, deletedAt: expect.any(Number) }),
+    ]));
+  });
+
+  it('leaves the entire batch intact when an item was modified after saving', async () => {
+    const batch = await saveMemoBatch([{ content: '첫 일정' }, { content: '다음 일정' }]);
+    await updateMemo(batch.saved[0].id, { content: '수정한 일정' });
+    expect(await undoMemoBatch(batch)).toBe(false);
+    expect(getLocalMemos().map((memo) => memo.content)).toEqual(['수정한 일정', '다음 일정']);
+  });
+
+  it('sends the undo after an in-flight sync finishes its older write', async () => {
+    const batch = await saveMemoBatch([{ content: '수업' }], 'user-1');
+    upsertMock.mockClear();
+    let finishSync!: (result: { error: null }) => void;
+    upsertMock.mockImplementationOnce(() => new Promise((resolve) => { finishSync = resolve; }));
+    const sync = syncMemos('user-1');
+    await vi.waitFor(() => expect(upsertMock).toHaveBeenCalledTimes(1));
+    const undo = undoMemoBatch(batch, 'user-1');
+    expect(getLocalMemos()).toHaveLength(0);
+    expect(upsertMock).toHaveBeenCalledTimes(1);
+    finishSync({ error: null });
+    await sync;
+    expect(await undo).toBe(true);
+    expect(upsertMock.mock.lastCall?.[0][0]).toMatchObject({ id: batch.saved[0].id, deletedAt: expect.any(Number) });
+    expect(getLocalMemos()).toHaveLength(0);
   });
 
   it('round-trips planner fields through existing columns without changing the user tags', async () => {

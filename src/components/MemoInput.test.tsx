@@ -30,7 +30,7 @@ describe('공통 입력창', () => {
     expect(screen.getByLabelText('날짜 3')).toHaveValue('2026-12-23');
     fireEvent.change(screen.getByLabelText('날짜 3'), { target: { value: '2026-12-24' } });
     fireEvent.click(screen.getByRole('button', { name: '일정 3건 저장' }));
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith('week', '2026-12-21', getLocalMemos().map((memo) => memo.id)));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith('week', '2026-12-21', { saved: getLocalMemos(), originalInbox: undefined }));
     expect(getLocalMemos()).toMatchObject(['2026-12-21', '2026-12-22', '2026-12-24'].map((targetDate) => ({
       content: '수업', targetDate, planner: { kind: 'appointment', dateRole: 'scheduled' },
     })));
@@ -43,7 +43,7 @@ describe('공통 입력창', () => {
     enter('이건 뭘까');
     await waitFor(() => expect(suggest).toHaveBeenCalled());
     fireEvent.click(screen.getByRole('button', { name: '인박스에 저장' }));
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith('inbox', undefined, expect.any(Array)));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith('inbox', undefined, expect.objectContaining({ saved: expect.any(Array) })));
     expect(getLocalMemos()).toMatchObject([{ content: '이건 뭘까', planner: { kind: 'inbox' } }]);
   });
 
@@ -63,7 +63,7 @@ describe('공통 입력창', () => {
     const onSave = vi.fn();
     render(<MemoInput onSave={onSave} seed={{ note }} />);
     fireEvent.click(screen.getByRole('button', { name: '할 일 1건 저장' }));
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith('today', undefined, expect.any(Array)));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith('today', undefined, expect.objectContaining({ saved: expect.any(Array) })));
     expect(getLocalMemos()).toMatchObject([
       { id: note.id, content: '참고 자료', planner: { kind: 'note' } },
       { content: '참고 자료', folder: '수업', planner: { kind: 'task', sourceNoteId: note.id } },
@@ -95,7 +95,7 @@ describe('공통 입력창', () => {
     await waitFor(() => expect(screen.getByLabelText('시간')).toHaveValue('17:45'), { timeout: 2000 });
     expect(classify).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: '일정 2건 저장' }));
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith('week', '2026-12-22', expect.any(Array)));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith('week', '2026-12-22', expect.objectContaining({ saved: expect.any(Array) })));
     expect(getLocalMemos()).toMatchObject(['2026-12-22', '2026-12-24'].map((targetDate) => ({
       content: '디자인 회의', targetDate, planner: { kind: 'appointment', time: '17:45' },
     })));
@@ -112,7 +112,7 @@ describe('공통 입력창', () => {
     enter('서비스 회의 메모 #공유');
     fireEvent.click(await screen.findByRole('button', { name: '추천 태그 회의 제거' }));
     fireEvent.click(screen.getByRole('button', { name: '노트 1건 저장' }));
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith('notes', undefined, expect.any(Array)));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith('notes', undefined, expect.objectContaining({ saved: expect.any(Array) })));
     expect(getLocalMemos()).toMatchObject([{ content: '서비스 회의 메모', tags: ['공유', '개발'] }]);
   });
 
@@ -141,7 +141,7 @@ describe('공통 입력창', () => {
     enter('내일 수업 #전공');
     await waitFor(() => expect(screen.getByLabelText('날짜 1')).toHaveValue('2026-12-20'));
     fireEvent.click(screen.getByRole('button', { name: '일정 1건 저장' }));
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith('week', '2026-12-20', expect.any(Array)));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith('week', '2026-12-20', expect.objectContaining({ saved: expect.any(Array) })));
     expect(getLocalMemos()).toMatchObject([{ tags: ['전공', '수업'], planner: { kind: 'appointment', time: '14:00' } }]);
   });
 
@@ -162,6 +162,6 @@ describe('공통 입력창', () => {
     await act(async () => { timeout.abort(); });
     expect(screen.getByRole('status')).toHaveTextContent('기본 판별 결과');
     fireEvent.click(screen.getByRole('button', { name: '일정 1건 저장' }));
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith('week', '2026-12-17', expect.any(Array)));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith('week', '2026-12-17', expect.objectContaining({ saved: expect.any(Array) })));
   });
 });

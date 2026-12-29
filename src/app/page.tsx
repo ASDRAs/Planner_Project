@@ -12,7 +12,7 @@ import { getLocalDateString } from '@/lib/dateUtils';
 import { isTauriRuntime } from '@/lib/gmail/client';
 import { captureTagCandidates } from '@/lib/memo/classify/llm';
 import { memoKind } from '@/lib/memo/planner';
-import { fetchMemos, getLocalMemos, deleteMemo, updateMemo, type Memo } from '@/lib/storage';
+import { fetchMemos, getLocalMemos, deleteMemo, undoMemoBatch, updateMemo, type Memo, type MemoSaveBatch } from '@/lib/storage';
 import { supabase } from '@/lib/supabase';
 
 const views = [
@@ -25,6 +25,12 @@ type View = (typeof views)[number][0];
 const subscribeToRuntime = () => () => {};
 const isServerFloating = () => false;
 const NOTICE_DURATION_MS = 3000;
+const ACTION_NOTICE_DURATION_MS = 8000;
+
+interface Notice {
+  message: string;
+  schedule?: { date?: string; batch: MemoSaveBatch };
+}
 
 function CaptureDialog({ seed, userId, existingNoteTags, onClose, onSave }: {
   seed: CaptureSeed;
@@ -61,18 +67,29 @@ export default function Home() {
   const [capture, setCapture] = useState<CaptureSeed | null>(null);
   const [focusedNoteId, setFocusedNoteId] = useState<string>();
   const [deleteTargetId, setDeleteTargetId] = useState<string>();
-  const [notice, setNotice] = useState<{ message: string; scheduleIds?: ReadonlySet<string> } | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [focusedNotice, setFocusedNotice] = useState<Notice | null>(null);
+  const [highlightedIds, setHighlightedIds] = useState<ReadonlySet<string>>();
+  const [undoing, setUndoing] = useState(false);
+  const undoPending = useRef(false);
   const [isResettingPosition, setIsResettingPosition] = useState(false);
   const refreshId = useRef(0);
   const invalidateRefresh = useCallback(() => { ++refreshId.current; }, []);
 
   useEffect(() => {
-    if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(null), NOTICE_DURATION_MS);
+    if (!notice || notice === focusedNotice || (notice.schedule && undoing)) return;
+    const timer = window.setTimeout(() => setNotice((current) => current === notice ? null : current),
+      notice.schedule ? ACTION_NOTICE_DURATION_MS : NOTICE_DURATION_MS);
     return () => window.clearTimeout(timer);
-  }, [notice]);
+  }, [notice, focusedNotice, undoing]);
 
-  const showNotice = (message: string, scheduleIds?: ReadonlySet<string>) => setNotice({ message, scheduleIds });
+  useEffect(() => {
+    if (!highlightedIds?.size) return;
+    const timer = window.setTimeout(() => setHighlightedIds((current) => current === highlightedIds ? undefined : current), NOTICE_DURATION_MS);
+    return () => window.clearTimeout(timer);
+  }, [highlightedIds]);
+
+  const showNotice = (message: string) => setNotice({ message });
 
   const load = useCallback(async (userId?: string) => {
     const current = ++refreshId.current;
@@ -160,15 +177,37 @@ export default function Home() {
     setFocusedNoteId(undefined);
   };
 
-  const saved = (destination: View, date: string | undefined, savedIds: string[], keepToday = false) => {
+  const saved = (destination: View, date: string | undefined, batch: MemoSaveBatch, keepToday = false) => {
     setCapture(null);
     if (destination === 'week' && date) setReference(date);
     if (!keepToday) navigate(destination === 'week' && date === today ? 'today' : destination);
-    const scheduleIds = destination === 'today' || destination === 'week' ? new Set(savedIds) : undefined;
-    showNotice(destination === 'notes' ? '노트에 저장했습니다.'
-      : destination === 'inbox' ? '인박스에 저장했습니다.'
-      : destination === 'today' ? '할 일을 저장했습니다.' : '일정을 저장했습니다.', scheduleIds);
+    if (destination === 'today' || destination === 'week') {
+      setHighlightedIds(new Set(batch.saved.map((memo) => memo.id)));
+      const message = destination === 'today' ? '할 일을 저장했습니다.'
+        : batch.saved.length > 1 ? `일정 ${batch.saved.length}건을 저장했습니다.` : '일정을 저장했습니다.';
+      setNotice({ message, schedule: { date, batch } });
+    } else {
+      showNotice(destination === 'notes' ? '노트에 저장했습니다.' : '인박스에 저장했습니다.');
+    }
     refresh();
+  };
+
+  const undoSchedule = async (savedNotice: Notice) => {
+    if (!savedNotice.schedule || undoPending.current) return;
+    undoPending.current = true;
+    setUndoing(true);
+    let message: string;
+    try {
+      const result = undoMemoBatch(savedNotice.schedule.batch, user?.id);
+      refresh();
+      message = await result ? '방금 저장한 항목을 되돌렸습니다.' : '저장 후 변경된 항목이 있어 되돌리지 못했습니다.';
+    } catch {
+      message = '저장을 되돌리지 못했습니다.';
+    } finally {
+      undoPending.current = false;
+      setUndoing(false);
+    }
+    setNotice((current) => !current || current === savedNotice ? { message } : current);
   };
 
   const resetFloatingPosition = async () => {
@@ -229,11 +268,11 @@ export default function Home() {
         <main className="planner-content" data-view={view}>
           {view === 'today' && (
             <section id="today-capture" aria-label="빠른 입력" className="planner-quick-capture">
-              <MemoInput inline userId={user?.id} existingNoteTags={existingNoteTags} onSave={(destination, date, ids) => saved(destination, date, ids, true)} />
+              <MemoInput inline userId={user?.id} existingNoteTags={existingNoteTags} onSave={(destination, date, batch) => saved(destination, date, batch, true)} />
             </section>
           )}
           {(view === 'today' || view === 'week') && (
-            <Dashboard view={view} today={today} reference={reference} onReference={setReference} memos={groups.schedule} highlightedIds={notice?.scheduleIds}
+            <Dashboard view={view} today={today} reference={reference} onReference={setReference} memos={groups.schedule} highlightedIds={highlightedIds}
               onAdd={(date) => setCapture({ date })}
               onOpenWeek={(date) => {
                 setReference(date);
@@ -279,8 +318,25 @@ export default function Home() {
         </main>
       </div>
 
-      <div className="planner-notice" role="status">
-        {notice && <p>{notice.message}</p>}
+      <div className="planner-notice">
+        <div className={notice ? 'planner-notice-card' : undefined}
+          onFocus={() => setFocusedNotice(notice)}
+          onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedNotice(null); }}>
+          <p role="status">{notice?.message}</p>
+          {notice?.schedule && (
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="planner-button" onClick={() => {
+                const date = notice.schedule?.date;
+                if (date) setReference(date);
+                navigate(date ? 'week' : 'today');
+                setFocusedNotice(null);
+              }}>일정 보기</button>
+              <button type="button" className="planner-button" disabled={undoing} onClick={() => void undoSchedule(notice)}>
+                {undoing ? '되돌리는 중' : '되돌리기'}
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {capture && <CaptureDialog seed={capture} userId={user?.id} existingNoteTags={existingNoteTags} onSave={saved} onClose={() => setCapture(null)} />}
