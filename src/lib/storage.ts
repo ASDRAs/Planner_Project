@@ -115,16 +115,23 @@ function writeStoredMemos(memos: Memo[]): void {
   localStorage.setItem(LOCAL_MEMO_STORAGE_KEY, JSON.stringify(dedupeMemosByNewestVersion(memos)));
 }
 
-async function withTimeout<T>(promise: Promise<T> | PromiseLike<T>, ms = DEFAULT_TIMEOUT_MS): Promise<T> {
-  let timeoutId: NodeJS.Timeout | undefined;
-
+async function withTimeout<T>(
+  promise: PromiseLike<T>,
+  ms = DEFAULT_TIMEOUT_MS,
+  controller?: AbortController,
+): Promise<T> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timeoutId = setTimeout(() => reject(new Error('Server Connection Timeout')), ms);
+    timeoutId = setTimeout(() => {
+      reject(new Error('Server Connection Timeout'));
+      controller?.abort();
+    }, ms);
   });
-
-  const result = await Promise.race([promise, timeout]);
-  if (timeoutId) clearTimeout(timeoutId);
-  return result;
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }
 
 async function fetchRemoteMemos(userId: string, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<Memo[]> {
@@ -134,10 +141,14 @@ async function fetchRemoteMemos(userId: string, timeoutMs = DEFAULT_TIMEOUT_MS):
   );
 
   if (error) throw error;
-  return ((data as StoredMemo[]) ?? []).map((memo) => normalizeMemo({
+  return ((data as StoredMemo[]) ?? []).map((memo) => fromRemoteMemo(memo, userId));
+}
+
+function fromRemoteMemo(memo: StoredMemo, userId: string): Memo {
+  return normalizeMemo({
     ...memo,
     ...decodePlannerTags(Array.isArray(memo.tags) ? memo.tags : []),
-  }, userId));
+  }, userId);
 }
 
 function toRemoteMemo(memo: Memo, userId: string): RemoteMemo {
@@ -274,47 +285,83 @@ export async function saveMemoBatch(memosData: Partial<Memo>[], userId?: string,
   return { saved: newMemos, originalInbox: inbox };
 }
 
-export async function undoMemoBatch({ saved, originalInbox }: MemoSaveBatch, userId?: string): Promise<boolean> {
+function stillMatchesSave(current: Memo | undefined, saved: Memo, deletedIds: string[], userId?: string): boolean {
+  return !!current && isActiveMemo(current, deletedIds) && current.userId === userId && saved.userId === userId &&
+    JSON.stringify(toRemoteMemo(current, userId ?? '')) === JSON.stringify(toRemoteMemo(saved, userId ?? ''));
+}
+
+const activeMemoUndos = new Map<string, Promise<boolean>>();
+
+export async function undoMemoBatch(batch: MemoSaveBatch, userId?: string): Promise<boolean> {
+  if (!userId) return performMemoUndo(batch);
+  if (activeMemoUndos.has(userId)) return false;
+
+  const undo = Promise.resolve(activeMemoSyncs.get(userId))
+    .then(() => performMemoUndo(batch, userId))
+    .finally(() => activeMemoUndos.delete(userId));
+  activeMemoUndos.set(userId, undo);
+  return undo;
+}
+
+async function performMemoUndo({ saved, originalInbox }: MemoSaveBatch, userId?: string): Promise<boolean> {
   const stored = getRawLocalMemos();
   const deletedIds = getDeletedIds();
   const currentById = new Map(stored.map((memo) => [memo.id, memo]));
-  if (!saved.length || saved.some((memo) => {
-    const current = currentById.get(memo.id);
-    return !current || !isActiveMemo(current, deletedIds) || current.userId !== userId ||
-      memo.userId !== userId || getMemoVersion(current) !== getMemoVersion(memo);
-  })) return false;
+  if (!saved.length || saved.some((memo) => !stillMatchesSave(currentById.get(memo.id), memo, deletedIds, userId))) {
+    return false;
+  }
 
-  const savedIds = new Set(saved.map((memo) => memo.id));
-  const changes: Memo[] = [];
-  for (const memo of saved) {
-    const updatedAt = Math.max(Date.now(), getMemoVersion(memo) + 1);
-    if (originalInbox?.id === memo.id) {
-      changes.push({ ...originalInbox, userId, updatedAt, syncStatus: userId ? 'pending' : 'synced' });
-    } else if (userId) {
-      changes.push({ ...memo, updatedAt, deletedAt: updatedAt, syncStatus: 'pending' });
+  if (!userId) {
+    const savedById = new Map(saved.map((memo) => [memo.id, memo]));
+    const undone = stored.filter((memo) => !savedById.has(memo.id));
+    const converted = originalInbox && savedById.get(originalInbox.id);
+    if (originalInbox && converted) {
+      const updatedAt = Math.max(Date.now(), getMemoVersion(converted) + 1);
+      undone.push({ ...originalInbox, updatedAt, syncStatus: 'synced' });
+    }
+    saveRawLocalMemos(undone);
+    return true;
+  }
+
+  // An unconfirmed save may still exist only on this device. A stale cloud
+  // inbox row must not replace a newer local conversion that has yet to sync.
+  if (saved.some((memo) => currentById.get(memo.id)?.syncStatus !== 'synced')) return false;
+
+  const controller = new AbortController();
+  const { data, error } = await withTimeout(
+    supabase.rpc('undo_memo_batch', {
+      expected_rows: saved.map((memo) => toRemoteMemo(memo, userId)),
+      original_inbox: originalInbox ? toRemoteMemo(originalInbox, userId) : null,
+    }).abortSignal(controller.signal),
+    DEFAULT_TIMEOUT_MS,
+    controller,
+  );
+  if (error) throw error;
+  if (!data || (data.status !== 'undone' && data.status !== 'conflict') || !Array.isArray(data.rows)) {
+    throw new Error('Invalid undo response');
+  }
+  const savedById = new Map(saved.map((memo) => [memo.id, memo]));
+  const remoteById = new Map<string, Memo>();
+  for (const row of data.rows as StoredMemo[]) {
+    if (row?.id && row.userId === userId && savedById.has(row.id)) {
+      remoteById.set(row.id, fromRemoteMemo(row, userId));
     }
   }
-  saveRawLocalMemos([...stored.filter((memo) => !savedIds.has(memo.id)), ...changes]);
-
-  if (userId) {
-    try {
-      // Let an in-flight sync finish sending its older snapshot before uploading the undo.
-      const activeSync = activeMemoSyncs.get(userId);
-      if (activeSync) await activeSync;
-      const latestById = new Map(getRawLocalMemos().map((memo) => [memo.id, memo]));
-      const pending = changes.filter((change) => {
-        const latest = latestById.get(change.id);
-        return latest?.syncStatus === 'pending' && getMemoVersion(latest) === getMemoVersion(change);
-      });
-      if (pending.length === 0) return true;
-      const { error } = await withTimeout(supabase.from('memos').upsert(pending.map((memo) => toRemoteMemo(memo, userId))));
-      if (error) throw error;
-      markMemosSynced(pending);
-    } catch (error) {
-      console.warn('[Storage] Undo will retry on sync:', error);
-    }
+  if (data.status === 'undone' && remoteById.size !== saved.length) {
+    throw new Error('Incomplete undo response');
   }
-  return true;
+
+  // Adopt the server's rows even on conflict. The saved local snapshot may have
+  // a later clock than the other device's edit and would otherwise win sync.
+  const latestDeletedIds = getDeletedIds();
+  saveRawLocalMemos(getRawLocalMemos().map((current) => {
+    const baseline = savedById.get(current.id);
+    const remote = remoteById.get(current.id);
+    return baseline && remote && stillMatchesSave(current, baseline, latestDeletedIds, userId)
+      ? { ...remote, syncStatus: 'synced' }
+      : current;
+  }));
+  return data.status === 'undone';
 }
 
 export async function updateMemo(id: string, updates: Partial<Memo>, userId?: string): Promise<void> {
@@ -405,7 +452,10 @@ export async function importMemosFromJson(json: string, userId?: string): Promis
 
     // Prefer the existing record on equal versions, including deletion tombstones.
     saveRawLocalMemos([...processed, ...existing]);
-    if (userId) await syncMemos(userId);
+    if (userId) {
+      await activeMemoSyncs.get(userId);
+      await syncMemos(userId);
+    }
     return true;
   } catch (error: unknown) {
     if (error instanceof Error) {
@@ -488,7 +538,9 @@ const activeMemoSyncs = new Map<string, Promise<SyncResult>>();
 export function syncMemos(userId: string, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<SyncResult> {
   const active = activeMemoSyncs.get(userId);
   if (active) return active;
-  const sync = performMemoSync(userId, timeoutMs).finally(() => activeMemoSyncs.delete(userId));
+  const undo = activeMemoUndos.get(userId);
+  const sync = (undo ? undo.catch(() => {}).then(() => performMemoSync(userId, timeoutMs)) : performMemoSync(userId, timeoutMs))
+    .finally(() => activeMemoSyncs.delete(userId));
   activeMemoSyncs.set(userId, sync);
   return sync;
 }
@@ -497,11 +549,12 @@ async function performMemoSync(userId: string, timeoutMs: number): Promise<SyncR
   try {
     const pendingDeletedIds = getDeletedIds();
     if (pendingDeletedIds.length > 0) {
-      const { error: deleteError } = await supabase
-        .from('memos')
-        .delete()
-        .in('id', pendingDeletedIds)
-        .eq('userId', userId);
+      const controller = new AbortController();
+      const { error: deleteError } = await withTimeout(
+        supabase.from('memos').delete().in('id', pendingDeletedIds).eq('userId', userId).abortSignal(controller.signal),
+        timeoutMs,
+        controller,
+      );
 
       if (deleteError) throw deleteError;
 

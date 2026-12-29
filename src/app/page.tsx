@@ -198,11 +198,11 @@ export default function Home() {
     setUndoing(true);
     let message: string;
     try {
-      const result = undoMemoBatch(savedNotice.schedule.batch, user?.id);
+      const undone = await undoMemoBatch(savedNotice.schedule.batch, user?.id);
       refresh();
-      message = await result ? '방금 저장한 항목을 되돌렸습니다.' : '저장 후 변경된 항목이 있어 되돌리지 못했습니다.';
+      message = undone ? '방금 저장한 항목을 되돌렸습니다.' : '변경됐거나 아직 동기화되지 않은 항목이 있어 되돌리지 못했습니다.';
     } catch {
-      message = '저장을 되돌리지 못했습니다.';
+      message = '되돌리기 결과를 확인하지 못했습니다. 연결 상태를 확인해 주세요.';
     } finally {
       undoPending.current = false;
       setUndoing(false);
