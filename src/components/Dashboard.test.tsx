@@ -52,6 +52,21 @@ describe('일정 화면', () => {
     expect(config.onAdd).toHaveBeenCalledWith('2026-12-20');
   });
 
+  it('다른 주의 일정 제목을 검색해 주를 이동하고 찾은 항목에 포커스한다', () => {
+    const config = props();
+    const memos = [fixture('match', '수업 준비', '2027-01-04'), fixture('other', '회의\n수업 자료', today)];
+    const { rerender } = render(<Dashboard {...config} view="week" memos={memos} />);
+    const search = screen.getByRole('searchbox', { name: '일정 검색' });
+    fireEvent.change(search, { target: { value: ' 수업 ' } });
+    const results = within(screen.getByRole('list', { name: '일정 검색 결과' }));
+    expect(results.getAllByRole('button')).toHaveLength(1);
+    fireEvent.click(results.getByRole('button', { name: /수업 준비/ }));
+    expect(config.onReference).toHaveBeenCalledWith('2027-01-04');
+    rerender(<Dashboard {...config} reference="2027-01-04" view="week" memos={memos} />);
+    expect(screen.getByText('수업 준비').closest('article')?.parentElement).toHaveFocus();
+    expect(search).toHaveValue('');
+  });
+
   it('첫 화면에 연도가 바뀌어도 오늘의 앞뒤 3일을 표시하고 선택 날짜의 주간 화면을 요청한다', () => {
     const config = props();
     render(<Dashboard {...config} today="2027-01-01" view="today" memos={[

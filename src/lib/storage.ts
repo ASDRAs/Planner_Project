@@ -222,7 +222,16 @@ export async function saveMemo(memoData: Partial<Memo>, userId?: string): Promis
 }
 
 export async function saveMemos(memosData: Partial<Memo>[], userId?: string, inboxId?: string): Promise<Memo[]> {
-  if (memosData.length === 0) return [];
+  return (await saveMemoBatch(memosData, userId, inboxId)).saved;
+}
+
+export interface MemoSaveBatch {
+  saved: Memo[];
+  originalInbox?: Memo;
+}
+
+export async function saveMemoBatch(memosData: Partial<Memo>[], userId?: string, inboxId?: string): Promise<MemoSaveBatch> {
+  if (memosData.length === 0) return { saved: [] };
 
   const localMemos = getLocalMemos();
   const inbox = inboxId ? localMemos.find((memo) => memo.id === inboxId && memo.planner?.kind === 'inbox') : undefined;
@@ -254,7 +263,7 @@ export async function saveMemos(memosData: Partial<Memo>[], userId?: string, inb
       const { error } = await withTimeout(supabase.from('memos').upsert(newMemos.map((memo) => toRemoteMemo(memo, userId))));
       if (error) throw error;
       markMemosSynced(newMemos);
-      return newMemos.map((memo) => ({ ...memo, syncStatus: 'synced' }));
+      return { saved: newMemos.map((memo) => ({ ...memo, syncStatus: 'synced' })), originalInbox: inbox };
     } catch (error: unknown) {
       if (error instanceof Error) {
         console.error(`Save failed on server: ${error.message}`);
@@ -262,7 +271,50 @@ export async function saveMemos(memosData: Partial<Memo>[], userId?: string, inb
     }
   }
 
-  return newMemos;
+  return { saved: newMemos, originalInbox: inbox };
+}
+
+export async function undoMemoBatch({ saved, originalInbox }: MemoSaveBatch, userId?: string): Promise<boolean> {
+  const stored = getRawLocalMemos();
+  const deletedIds = getDeletedIds();
+  const currentById = new Map(stored.map((memo) => [memo.id, memo]));
+  if (!saved.length || saved.some((memo) => {
+    const current = currentById.get(memo.id);
+    return !current || !isActiveMemo(current, deletedIds) || current.userId !== userId ||
+      memo.userId !== userId || getMemoVersion(current) !== getMemoVersion(memo);
+  })) return false;
+
+  const savedIds = new Set(saved.map((memo) => memo.id));
+  const changes: Memo[] = [];
+  for (const memo of saved) {
+    const updatedAt = Math.max(Date.now(), getMemoVersion(memo) + 1);
+    if (originalInbox?.id === memo.id) {
+      changes.push({ ...originalInbox, userId, updatedAt, syncStatus: userId ? 'pending' : 'synced' });
+    } else if (userId) {
+      changes.push({ ...memo, updatedAt, deletedAt: updatedAt, syncStatus: 'pending' });
+    }
+  }
+  saveRawLocalMemos([...stored.filter((memo) => !savedIds.has(memo.id)), ...changes]);
+
+  if (userId) {
+    try {
+      // Let an in-flight sync finish sending its older snapshot before uploading the undo.
+      const activeSync = activeMemoSyncs.get(userId);
+      if (activeSync) await activeSync;
+      const latestById = new Map(getRawLocalMemos().map((memo) => [memo.id, memo]));
+      const pending = changes.filter((change) => {
+        const latest = latestById.get(change.id);
+        return latest?.syncStatus === 'pending' && getMemoVersion(latest) === getMemoVersion(change);
+      });
+      if (pending.length === 0) return true;
+      const { error } = await withTimeout(supabase.from('memos').upsert(pending.map((memo) => toRemoteMemo(memo, userId))));
+      if (error) throw error;
+      markMemosSynced(pending);
+    } catch (error) {
+      console.warn('[Storage] Undo will retry on sync:', error);
+    }
+  }
+  return true;
 }
 
 export async function updateMemo(id: string, updates: Partial<Memo>, userId?: string): Promise<void> {
@@ -431,7 +483,17 @@ function buildMemoMergePlan(localMemos: Memo[], remoteMemos: Memo[], userId: str
   return { merged, push, pulled, conflicts };
 }
 
-export async function syncMemos(userId: string, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<SyncResult> {
+const activeMemoSyncs = new Map<string, Promise<SyncResult>>();
+
+export function syncMemos(userId: string, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<SyncResult> {
+  const active = activeMemoSyncs.get(userId);
+  if (active) return active;
+  const sync = performMemoSync(userId, timeoutMs).finally(() => activeMemoSyncs.delete(userId));
+  activeMemoSyncs.set(userId, sync);
+  return sync;
+}
+
+async function performMemoSync(userId: string, timeoutMs: number): Promise<SyncResult> {
   try {
     const pendingDeletedIds = getDeletedIds();
     if (pendingDeletedIds.length > 0) {

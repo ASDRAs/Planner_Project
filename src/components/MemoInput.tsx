@@ -5,7 +5,7 @@ import { captureMemos, previewCapture, suggestCapture, type CaptureDraft } from 
 import { isLLMClassifierConfigured } from '@/lib/memo/classify/llm';
 import { isPlannerDate, KIND_LABELS, PLANNER_KINDS, type PlannerKind } from '@/lib/memo/planner';
 import { parseLocalDate } from '@/lib/dateUtils';
-import { saveMemos, type Memo } from '@/lib/storage';
+import { saveMemoBatch, type Memo, type MemoSaveBatch } from '@/lib/storage';
 
 export interface CaptureSeed {
   inbox?: Memo;
@@ -13,7 +13,7 @@ export interface CaptureSeed {
   date?: string;
 }
 
-export type CaptureSaveHandler = (destination: 'today' | 'week' | 'inbox' | 'notes', date: string | undefined, savedIds: string[]) => void;
+export type CaptureSaveHandler = (destination: 'today' | 'week' | 'inbox' | 'notes', date: string | undefined, batch: MemoSaveBatch) => void;
 
 interface MemoInputProps {
   onSave: CaptureSaveHandler;
@@ -24,6 +24,7 @@ interface MemoInputProps {
 }
 
 const weekday = new Intl.DateTimeFormat('ko-KR', { weekday: 'short' });
+const previewDate = new Intl.DateTimeFormat('ko-KR', { month: 'numeric', day: 'numeric', weekday: 'short' });
 const noTags: string[] = [];
 
 function prepare(raw: string, seed?: CaptureSeed): CaptureDraft {
@@ -112,10 +113,10 @@ export default function MemoInput({ onSave, userId, seed, inline = false, existi
     setIsSaving(true);
     setError('');
     try {
-      const saved = await saveMemos(items, userId, seed?.inbox?.id);
+      const batch = await saveMemoBatch(items, userId, seed?.inbox?.id);
       const destination = inbox ? 'inbox' : draft.kind === 'note' ? 'notes' : items[0].targetDate ? 'week' : 'today';
       if (inline) changeRaw('');
-      onSave(destination, items[0].targetDate, saved.map((memo) => memo.id));
+      onSave(destination, items[0].targetDate, batch);
     } catch {
       setError('저장하지 못했습니다. 입력을 유지했으니 다시 시도해 주세요.');
     } finally {
@@ -125,9 +126,11 @@ export default function MemoInput({ onSave, userId, seed, inline = false, existi
   };
 
   const dates = draft.kind === 'note' ? draft.dates.slice(0, 1) : draft.dates;
-  const dateCount = new Set(dates.filter(Boolean)).size;
+  const validDates = [...new Set(dates.filter(isPlannerDate))].sort();
+  const dateCount = validDates.length;
+  const dateSummary = validDates.slice(0, 3).map((date) => previewDate.format(parseLocalDate(date))).join(' · ');
   const canSave = !isSuggesting && !!draft.kind && !!draft.title.trim() && !!raw.trim()
-    && dates.every(Boolean) && (draft.kind !== 'appointment' || dateCount > 0);
+    && dates.every(isPlannerDate) && (draft.kind !== 'appointment' || dateCount > 0);
   const itemCount = draft.kind === 'note' ? 1 : Math.max(dateCount, 1);
 
   return (
@@ -175,6 +178,52 @@ export default function MemoInput({ onSave, userId, seed, inline = false, existi
           </div>
           {draft.kind && (
             <>
+              <div role="group" aria-label="저장 날짜와 시간" className="planner-capture-summary">
+                <p className="text-sm font-semibold">
+                  {KIND_LABELS[draft.kind]} {itemCount}건
+                  {dateCount > 0 && (
+                    <span className="ml-2 font-normal text-[var(--text-muted)]">
+                      {dateSummary}{dateCount > 3 ? ` 외 ${dateCount - 3}일` : ''}
+                      {draft.kind !== 'note' && draft.time ? ` · ${draft.time}` : ''}
+                    </span>
+                  )}
+                  {dateCount === 0 && draft.kind !== 'note' && (
+                    <span className="ml-2 font-normal text-[var(--text-muted)]">
+                      {draft.kind === 'appointment' ? '날짜 선택 필요' : '날짜 없음'}
+                    </span>
+                  )}
+                </p>
+                {draft.kind === 'task' && (
+                  <label className="flex items-center gap-2 text-sm">
+                    <span>날짜 용도</span>
+                    <select className="planner-input" value={draft.dateRole === 'deadline' ? 'deadline' : 'scheduled'}
+                      onChange={(event) => editDraft({ dateRole: event.target.value === 'deadline' ? 'deadline' : 'scheduled' })}>
+                      <option value="scheduled">예정일</option>
+                      <option value="deadline">마감일</option>
+                    </select>
+                  </label>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {dates.map((date, index) => (
+                    <div key={index} className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2">
+                      {isPlannerDate(date) && <span aria-hidden="true" className="text-xs font-semibold text-[var(--accent)]">{weekday.format(parseLocalDate(date))}</span>}
+                      <input className="py-2 text-sm" type="date" aria-label={'날짜 ' + (index + 1)} value={date}
+                        onChange={(event) => editDraft({ dates: draft.dates.map((current, i) => i === index ? event.target.value : current) })} />
+                      <button type="button" className="planner-icon-button" aria-label={'날짜 ' + (index + 1) + ' 제거'}
+                        onClick={() => editDraft({ dates: draft.kind === 'note' ? [] : dates.filter((_, i) => i !== index) })}>×</button>
+                    </div>
+                  ))}
+                  {(draft.kind !== 'note' || dates.length === 0) && (
+                    <button type="button" className="planner-button" onClick={() => editDraft({ dates: [...dates, ''] })}>날짜 추가</button>
+                  )}
+                  {draft.kind !== 'note' && dates.some(Boolean) && (
+                    <label className="flex items-center gap-2 text-sm">
+                      <span>시간</span>
+                      <input className="planner-input" type="time" value={draft.time} onChange={(event) => editDraft({ time: event.target.value })} />
+                    </label>
+                  )}
+                </div>
+              </div>
               <label className="block space-y-1.5 text-sm">
                 <span>저장할 내용</span>
                 <textarea className="planner-input w-full resize-y" rows={2} value={draft.title}
@@ -201,36 +250,6 @@ export default function MemoInput({ onSave, userId, seed, inline = false, existi
                   </ul>
                 </div>
               )}
-              {draft.kind === 'task' && (
-                <label className="flex items-center gap-2 text-sm">
-                  <span>날짜 용도</span>
-                  <select className="planner-input" value={draft.dateRole === 'deadline' ? 'deadline' : 'scheduled'}
-                    onChange={(event) => editDraft({ dateRole: event.target.value === 'deadline' ? 'deadline' : 'scheduled' })}>
-                    <option value="scheduled">예정일</option>
-                    <option value="deadline">마감일</option>
-                  </select>
-                </label>
-              )}
-              <div className="flex flex-wrap items-center gap-2">
-                {dates.map((date, index) => (
-                  <div key={index} className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2">
-                    {isPlannerDate(date) && <span aria-hidden="true" className="text-xs font-semibold text-[var(--accent)]">{weekday.format(parseLocalDate(date))}</span>}
-                    <input className="py-2 text-sm" type="date" aria-label={'날짜 ' + (index + 1)} value={date}
-                      onChange={(event) => editDraft({ dates: draft.dates.map((current, i) => i === index ? event.target.value : current) })} />
-                    <button type="button" className="planner-icon-button" aria-label={'날짜 ' + (index + 1) + ' 제거'}
-                      onClick={() => editDraft({ dates: draft.kind === 'note' ? [] : dates.filter((_, i) => i !== index) })}>×</button>
-                  </div>
-                ))}
-                {(draft.kind !== 'note' || dates.length === 0) && (
-                  <button type="button" className="planner-button" onClick={() => editDraft({ dates: [...dates, ''] })}>날짜 추가</button>
-                )}
-                {draft.kind !== 'note' && dates.some(Boolean) && (
-                  <label className="flex items-center gap-2 text-sm">
-                    <span>시간</span>
-                  <input className="planner-input" type="time" value={draft.time} onChange={(event) => editDraft({ time: event.target.value })} />
-                  </label>
-                )}
-              </div>
             </>
           )}
         </fieldset>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
 import { getLocalDateString, getRelativeDateString, parseLocalDate } from '@/lib/dateUtils';
@@ -117,7 +117,8 @@ function Entry({ memo, actions, dragHandle, highlighted }: {
 function WeekEntry({ memo, actions, highlighted }: { memo: Memo; actions: ScheduleActions; highlighted?: boolean }) {
   const { setNodeRef, isDragging, attributes, listeners, transform } = useDraggable({ id: memo.id });
   return (
-    <div ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform) }} className={isDragging ? 'pointer-events-none relative z-10 opacity-70' : undefined}>
+    <div ref={setNodeRef} id={'planner-week-entry-' + memo.id} tabIndex={-1}
+      style={{ transform: CSS.Translate.toString(transform) }} className={isDragging ? 'pointer-events-none relative z-10 opacity-70' : undefined}>
       <Entry memo={memo} actions={actions} highlighted={highlighted} dragHandle={
         <button className="touch-none cursor-grab hover:text-[var(--accent)]" {...attributes} {...listeners} aria-label="날짜 이동">이동</button>
       } />
@@ -213,12 +214,25 @@ function NearbyAgenda({ today, itemsOn, onOpenWeek, highlightedIds }: {
 
 export default function Dashboard({ view, memos, today, reference, actions, onReference, onOpenWeek, onAdd, highlightedIds }: DashboardProps) {
   const [moveError, setMoveError] = useState(false);
+  const [search, setSearch] = useState('');
+  const searchFocus = useRef<string | null>(null);
+  useEffect(() => {
+    if (view !== 'week' || !searchFocus.current) return;
+    const target = document.getElementById('planner-week-entry-' + searchFocus.current);
+    if (target) {
+      target.focus();
+      searchFocus.current = null;
+    }
+  }, [view, reference, search]);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor));
   const scheduled = memos.filter((memo) => !!memoDateRole(memo));
   const itemsOn = (day: string) => scheduled.filter((memo) => memo.targetDate === day).sort(sortEntries);
   if (view === 'week') {
     const days = plannerWeek(reference);
     const first = parseLocalDate(days[0]);
+    const query = search.trim().toLocaleLowerCase();
+    const matches = query ? scheduled.filter((memo) => memo.content.split('\n')[0].toLocaleLowerCase().includes(query))
+      .sort((a, b) => a.targetDate.localeCompare(b.targetDate) || sortEntries(a, b)) : [];
     return (
       <section aria-labelledby="schedule-heading" className="planner-schedule space-y-5">
         <div className="planner-view-heading">
@@ -231,6 +245,31 @@ export default function Dashboard({ view, memos, today, reference, actions, onRe
             <button className="planner-button" onClick={() => onReference(today)}>이번 주</button>
             <button className="planner-button" onClick={() => onReference(getRelativeDateString(7, first))}>다음 주</button>
           </div>
+        </div>
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-2">
+            <input type="search" aria-label="일정 검색" placeholder="일정 제목 검색" value={search}
+              className="planner-input min-w-0 w-full sm:max-w-72" onChange={(event) => setSearch(event.target.value)} />
+          </div>
+          {query && (matches.length ? (
+            <ul aria-label="일정 검색 결과" className="planner-panel planner-week-search-results">
+              {matches.map((memo) => (
+                <li key={memo.id}>
+                  <button type="button" className="planner-button flex w-full flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-left"
+                    onClick={() => {
+                      searchFocus.current = memo.id;
+                      onReference(memo.targetDate);
+                      setSearch('');
+                    }}>
+                    <span className="planner-memo-text min-w-0">{memo.content.split('\n')[0]}</span>
+                    <time dateTime={memo.targetDate} className="text-xs text-[var(--text-muted)]">
+                      {memo.targetDate} {memo.planner?.time}
+                    </time>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : <p role="status" className="text-sm text-[var(--text-muted)]">검색 결과가 없습니다.</p>)}
         </div>
         {moveError && <p role="alert" className="text-sm text-[var(--danger)]">일정을 이동하지 못했습니다.</p>}
         <DndContext sensors={sensors} collisionDetection={(args) => args.pointerCoordinates ? pointerWithin(args) : closestCenter(args)} onDragEnd={({ active, over }) => {
