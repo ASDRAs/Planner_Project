@@ -13,8 +13,10 @@ export interface CaptureSeed {
   date?: string;
 }
 
+export type CaptureSaveHandler = (destination: 'today' | 'week' | 'inbox' | 'notes', date: string | undefined, savedIds: string[]) => void;
+
 interface MemoInputProps {
-  onSave: (destination: 'today' | 'week' | 'inbox' | 'notes', date?: string) => void;
+  onSave: CaptureSaveHandler;
   userId?: string;
   seed?: CaptureSeed;
   inline?: boolean;
@@ -110,10 +112,10 @@ export default function MemoInput({ onSave, userId, seed, inline = false, existi
     setIsSaving(true);
     setError('');
     try {
-      await saveMemos(items, userId, seed?.inbox?.id);
+      const saved = await saveMemos(items, userId, seed?.inbox?.id);
       const destination = inbox ? 'inbox' : draft.kind === 'note' ? 'notes' : items[0].targetDate ? 'week' : 'today';
       if (inline) changeRaw('');
-      onSave(destination, items[0].targetDate);
+      onSave(destination, items[0].targetDate, saved.map((memo) => memo.id));
     } catch {
       setError('저장하지 못했습니다. 입력을 유지했으니 다시 시도해 주세요.');
     } finally {

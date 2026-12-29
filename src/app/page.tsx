@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { User } from '@supabase/supabase-js';
-import MemoInput, { type CaptureSeed } from '@/components/MemoInput';
+import MemoInput, { type CaptureSaveHandler, type CaptureSeed } from '@/components/MemoInput';
 import Dashboard from '@/components/Dashboard';
 import MemoList from '@/components/MemoList';
 import DataSync from '@/components/DataSync';
@@ -24,13 +24,14 @@ const views = [
 type View = (typeof views)[number][0];
 const subscribeToRuntime = () => () => {};
 const isServerFloating = () => false;
+const NOTICE_DURATION_MS = 3000;
 
 function CaptureDialog({ seed, userId, existingNoteTags, onClose, onSave }: {
   seed: CaptureSeed;
   userId?: string;
   existingNoteTags: string[];
   onClose: () => void;
-  onSave: (view: View, date?: string) => void;
+  onSave: CaptureSaveHandler;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -60,10 +61,18 @@ export default function Home() {
   const [capture, setCapture] = useState<CaptureSeed | null>(null);
   const [focusedNoteId, setFocusedNoteId] = useState<string>();
   const [deleteTargetId, setDeleteTargetId] = useState<string>();
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<{ message: string; scheduleIds?: ReadonlySet<string> } | null>(null);
   const [isResettingPosition, setIsResettingPosition] = useState(false);
   const refreshId = useRef(0);
   const invalidateRefresh = useCallback(() => { ++refreshId.current; }, []);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), NOTICE_DURATION_MS);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  const showNotice = (message: string, scheduleIds?: ReadonlySet<string>) => setNotice({ message, scheduleIds });
 
   const load = useCallback(async (userId?: string) => {
     const current = ++refreshId.current;
@@ -139,7 +148,7 @@ export default function Home() {
 
   const openNote = (id: string) => {
     if (!groups.notes.some((memo) => memo.id === id)) {
-      setNotice('원본 노트를 찾을 수 없습니다.');
+      showNotice('원본 노트를 찾을 수 없습니다.');
       return;
     }
     setFocusedNoteId(id);
@@ -149,16 +158,16 @@ export default function Home() {
   const navigate = (nextView: View) => {
     setView(nextView);
     setFocusedNoteId(undefined);
-    setNotice('');
   };
 
-  const saved = (destination: View, date?: string, keepToday = false) => {
+  const saved = (destination: View, date: string | undefined, savedIds: string[], keepToday = false) => {
     setCapture(null);
     if (destination === 'week' && date) setReference(date);
     if (!keepToday) navigate(destination === 'week' && date === today ? 'today' : destination);
-    setNotice(destination === 'notes' ? '노트에 저장했습니다.'
+    const scheduleIds = destination === 'today' || destination === 'week' ? new Set(savedIds) : undefined;
+    showNotice(destination === 'notes' ? '노트에 저장했습니다.'
       : destination === 'inbox' ? '인박스에 저장했습니다.'
-      : destination === 'today' ? '할 일을 저장했습니다.' : '일정을 저장했습니다.');
+      : destination === 'today' ? '할 일을 저장했습니다.' : '일정을 저장했습니다.', scheduleIds);
     refresh();
   };
 
@@ -167,9 +176,9 @@ export default function Home() {
     try {
       const { invoke } = await import('@tauri-apps/api/core');
       await invoke('reset_floating_window_position');
-      setNotice('플로팅 위치를 되돌렸습니다.');
+      showNotice('플로팅 위치를 되돌렸습니다.');
     } catch {
-      setNotice('플로팅 위치를 되돌리지 못했습니다.');
+      showNotice('플로팅 위치를 되돌리지 못했습니다.');
     } finally {
       setIsResettingPosition(false);
     }
@@ -197,12 +206,17 @@ export default function Home() {
         <header className="planner-topbar">
           <div className="flex min-w-0 items-center gap-2">
             <span className="hidden text-sm font-medium text-[var(--text-muted)] sm:inline">{views.find(([key]) => key === view)?.[1]}</span>
-            <span aria-live="polite" className="text-xs text-[var(--text-muted)]">{isSyncing || isBackgroundSyncing ? '동기화 중' : notice}</span>
+            <span aria-live="polite" className="text-xs text-[var(--text-muted)]">{isSyncing || isBackgroundSyncing ? '동기화 중' : null}</span>
           </div>
           <div className="flex min-w-0 items-center gap-2">
             {isFloating && (
-              <button type="button" className="planner-button planner-floating-reset shrink-0"
-                disabled={isResettingPosition} onClick={() => void resetFloatingPosition()}>위치 되돌리기</button>
+              <button type="button" className="planner-icon-button planner-floating-reset" aria-label="위치 되돌리기"
+                title="위치 되돌리기" disabled={isResettingPosition} onClick={() => void resetFloatingPosition()}>
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3" />
+                  <circle cx="12" cy="12" r="2" />
+                </svg>
+              </button>
             )}
             <button className={'planner-button shrink-0' + (view === 'today' ? '' : ' planner-primary')} onClick={() => {
               if (view === 'today') document.querySelector<HTMLTextAreaElement>('#today-capture textarea')?.focus();
@@ -215,11 +229,11 @@ export default function Home() {
         <main className="planner-content" data-view={view}>
           {view === 'today' && (
             <section id="today-capture" aria-label="빠른 입력" className="planner-quick-capture">
-              <MemoInput inline userId={user?.id} existingNoteTags={existingNoteTags} onSave={(destination, date) => saved(destination, date, true)} />
+              <MemoInput inline userId={user?.id} existingNoteTags={existingNoteTags} onSave={(destination, date, ids) => saved(destination, date, ids, true)} />
             </section>
           )}
           {(view === 'today' || view === 'week') && (
-            <Dashboard view={view} today={today} reference={reference} onReference={setReference} memos={groups.schedule}
+            <Dashboard view={view} today={today} reference={reference} onReference={setReference} memos={groups.schedule} highlightedIds={notice?.scheduleIds}
               onAdd={(date) => setCapture({ date })}
               onOpenWeek={(date) => {
                 setReference(date);
@@ -265,6 +279,10 @@ export default function Home() {
         </main>
       </div>
 
+      <div className="planner-notice" role="status">
+        {notice && <p>{notice.message}</p>}
+      </div>
+
       {capture && <CaptureDialog seed={capture} userId={user?.id} existingNoteTags={existingNoteTags} onSave={saved} onClose={() => setCapture(null)} />}
       <ConfirmModal
         isOpen={!!deleteTargetId}
@@ -273,7 +291,7 @@ export default function Home() {
         confirmText="삭제"
         cancelText="취소"
         onConfirm={() => {
-          if (deleteTargetId) void deleteMemo(deleteTargetId, user?.id).then(refresh).catch(() => setNotice('삭제하지 못했습니다.'));
+          if (deleteTargetId) void deleteMemo(deleteTargetId, user?.id).then(refresh).catch(() => showNotice('삭제하지 못했습니다.'));
           setDeleteTargetId(undefined);
         }}
         onCancel={() => setDeleteTargetId(undefined)}
