@@ -26,8 +26,8 @@ function sortEntries(a: Memo, b: Memo) {
   return (a.planner?.time ?? '').localeCompare(b.planner?.time ?? '') || (a.order ?? 0) - (b.order ?? 0);
 }
 
-function Entry({ memo, actions, dragHandle }: {
-  memo: Memo; actions: ScheduleActions; dragHandle?: ReactNode;
+function Entry({ memo, actions, dragHandle, highlighted }: {
+  memo: Memo; actions: ScheduleActions; dragHandle?: ReactNode; highlighted?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(memo.content);
@@ -51,7 +51,7 @@ function Entry({ memo, actions, dragHandle }: {
   };
 
   return (
-    <article className={'planner-entry planner-schedule-entry ' + (appointment ? 'planner-event' : '')}>
+    <article className={'planner-entry planner-schedule-entry ' + (appointment ? 'planner-event' : '')} data-recently-added={highlighted || undefined}>
       {editing ? (
         <form className="min-w-0 flex-1 space-y-2" onSubmit={(event) => {
           event.preventDefault();
@@ -114,19 +114,20 @@ function Entry({ memo, actions, dragHandle }: {
   );
 }
 
-function WeekEntry({ memo, actions }: { memo: Memo; actions: ScheduleActions }) {
+function WeekEntry({ memo, actions, highlighted }: { memo: Memo; actions: ScheduleActions; highlighted?: boolean }) {
   const { setNodeRef, isDragging, attributes, listeners, transform } = useDraggable({ id: memo.id });
   return (
     <div ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform) }} className={isDragging ? 'pointer-events-none relative z-10 opacity-70' : undefined}>
-      <Entry memo={memo} actions={actions} dragHandle={
+      <Entry memo={memo} actions={actions} highlighted={highlighted} dragHandle={
         <button className="touch-none cursor-grab hover:text-[var(--accent)]" {...attributes} {...listeners} aria-label="날짜 이동">이동</button>
       } />
     </div>
   );
 }
 
-function WeekDay({ day, current, memos, actions, onAdd }: {
+function WeekDay({ day, current, memos, actions, onAdd, highlightedIds }: {
   day: string; current: boolean; memos: Memo[]; actions: ScheduleActions; onAdd: (date: string) => void;
+  highlightedIds?: ReadonlySet<string>;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: day });
   const date = parseLocalDate(day);
@@ -140,7 +141,7 @@ function WeekDay({ day, current, memos, actions, onAdd }: {
         <button className="planner-icon-button" aria-label={day + '에 추가'} onClick={() => onAdd(day)}>+</button>
       </header>
       <div className="space-y-2">
-        {memos.map((memo) => <WeekEntry key={memo.id} memo={memo} actions={actions} />)}
+        {memos.map((memo) => <WeekEntry key={memo.id} memo={memo} actions={actions} highlighted={highlightedIds?.has(memo.id)} />)}
       </div>
     </section>
   );
@@ -152,13 +153,15 @@ interface DashboardProps {
   today: string;
   reference: string;
   actions: ScheduleActions;
+  highlightedIds?: ReadonlySet<string>;
   onReference: (date: string) => void;
   onOpenWeek: (date: string) => void;
   onAdd: (date: string) => void;
 }
 
-function NearbyAgenda({ today, itemsOn, onOpenWeek }: {
+function NearbyAgenda({ today, itemsOn, onOpenWeek, highlightedIds }: {
   today: string; itemsOn: (day: string) => Memo[]; onOpenWeek: (day: string) => void;
+  highlightedIds?: ReadonlySet<string>;
 }) {
   const reference = parseLocalDate(today);
   const days = Array.from({ length: 7 }, (_, index) => getRelativeDateString(index - 3, reference));
@@ -191,7 +194,7 @@ function NearbyAgenda({ today, itemsOn, onOpenWeek }: {
                       const role = memoDateRole(memo);
                       const time = memo.planner?.time;
                       return (
-                        <li key={memo.id} className="planner-nearby-item" data-role={role}>
+                        <li key={memo.id} className="planner-nearby-item" data-role={role} data-recently-added={highlightedIds?.has(memo.id) || undefined}>
                           {(time || role === 'deadline') && <span className="planner-nearby-time">{time || '마감'}</span>}
                           <span className={'planner-memo-text min-w-0' + (memo.completed ? ' text-[var(--text-muted)] line-through' : '')}>{memo.content}</span>
                         </li>
@@ -208,7 +211,7 @@ function NearbyAgenda({ today, itemsOn, onOpenWeek }: {
   );
 }
 
-export default function Dashboard({ view, memos, today, reference, actions, onReference, onOpenWeek, onAdd }: DashboardProps) {
+export default function Dashboard({ view, memos, today, reference, actions, onReference, onOpenWeek, onAdd, highlightedIds }: DashboardProps) {
   const [moveError, setMoveError] = useState(false);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor));
   const scheduled = memos.filter((memo) => !!memoDateRole(memo));
@@ -239,7 +242,7 @@ export default function Dashboard({ view, memos, today, reference, actions, onRe
         }}>
           <div className="planner-week-grid">
             {days.map((day) => <WeekDay key={day} day={day} current={day === today} onAdd={onAdd} actions={actions}
-              memos={itemsOn(day)} />)}
+              memos={itemsOn(day)} highlightedIds={highlightedIds} />)}
           </div>
         </DndContext>
       </section>
@@ -256,7 +259,7 @@ export default function Dashboard({ view, memos, today, reference, actions, onRe
   const group = (label: string, items: Memo[], empty?: string) => (
     <section className="planner-panel space-y-3">
       <h3 className="flex items-center gap-2 text-base font-semibold">{label}<span className="planner-count">{items.length}</span></h3>
-      {items.length ? items.map((memo) => <Entry key={memo.id} memo={memo} actions={actions} />) : <p className="text-sm text-[var(--text-muted)]">{empty}</p>}
+      {items.length ? items.map((memo) => <Entry key={memo.id} memo={memo} actions={actions} highlighted={highlightedIds?.has(memo.id)} />) : <p className="text-sm text-[var(--text-muted)]">{empty}</p>}
     </section>
   );
 
@@ -274,7 +277,7 @@ export default function Dashboard({ view, memos, today, reference, actions, onRe
           {group('오늘 일정', appointments, '오늘 등록된 일정이 없습니다.')}
           {group('오늘 할 일', activeToday, '오늘 등록된 할 일이 없습니다.')}
         </div>
-        <NearbyAgenda today={today} itemsOn={itemsOn} onOpenWeek={onOpenWeek} />
+        <NearbyAgenda today={today} itemsOn={itemsOn} onOpenWeek={onOpenWeek} highlightedIds={highlightedIds} />
         {(overdue.length > 0 || unscheduled.length > 0 || done.length > 0) && (
           <div className="planner-today-more grid gap-4">
             {overdue.length > 0 && group('밀린 할 일', overdue)}

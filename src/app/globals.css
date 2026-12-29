@@ -117,6 +117,29 @@ button:disabled { opacity: .5; }
 
 body:has(.planner-floating-reset) > #planner-floating-reset-button { display: none !important; }
 
+.planner-notice {
+  position: fixed;
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  left: 50%;
+  z-index: 60;
+  width: max-content;
+  max-width: min(28rem, calc(100% - 2 * var(--planner-gutter)));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.planner-notice p {
+  padding: .65rem 1rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: .7rem;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  box-shadow: 0 .35rem 1.25rem #0003;
+  font-size: .85rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 .planner-content {
   width: 100%;
   max-width: 85rem;
@@ -185,7 +208,7 @@ body:has(.planner-floating-reset) > #planner-floating-reset-button { display: no
 .planner-nearby-date:not([aria-current]) span, .planner-nearby-empty { color: var(--text-muted); }
 .planner-nearby-today { display: block; color: var(--accent); font-size: .725rem; font-weight: 700; }
 .planner-nearby-items { display: grid; gap: .35rem; padding-block: .15rem; }
-.planner-nearby-item { display: flex; align-items: baseline; gap: .45rem; font-size: .875rem; font-weight: 550; }
+.planner-nearby-item { display: flex; align-items: baseline; gap: .45rem; border-radius: .35rem; font-size: .875rem; font-weight: 550; }
 .planner-nearby-time {
   flex-shrink: 0;
   border-radius: .35rem;
@@ -343,6 +366,15 @@ body:has(.planner-floating-reset) > #planner-floating-reset-button { display: no
   background: var(--positive-soft);
 }
 
+:is(.planner-entry, .planner-nearby-item)[data-recently-added] {
+  background: color-mix(in srgb, var(--accent) 32%, var(--bg-card));
+  border-color: var(--accent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .planner-entry, .planner-nearby-item { transition: background-color .35s ease-out, border-color .35s ease-out; }
+}
+
 .planner-count {
   min-width: 1.4rem;
   padding: .1rem .3rem;
@@ -398,6 +430,11 @@ body:has(.planner-floating-reset) > #planner-floating-reset-button { display: no
   font-size: 1.15rem;
   line-height: 1;
   color: var(--accent);
+}
+
+.planner-floating-reset:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .planner-check { width: 1.15rem; height: 1.15rem; font-size: .75rem; margin-top: .12rem; }
